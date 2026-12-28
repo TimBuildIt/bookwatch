@@ -15,6 +15,15 @@ import kotlin.test.assertEquals
 class RestoreTest : Bench() {
     @Test fun theBackupIsBehindThePhones() = restored(0)
 
+    /** Otherwise the container only ever shows "starting" and nobody knows why. */
+    @Test fun aDatabaseThatDoesntAnswerIsExplained() {
+        fun trouble(url: String) = databaseTrouble(kotlin.test.assertFailsWith<Exception> { java.sql.DriverManager.getConnection(url, "bookwatch", "x") }, url)
+        val free = java.net.ServerSocket(0).use { it.localPort }
+        kotlin.test.assertContains(trouble("jdbc:postgresql://localhost:$free/bookwatch"), "can't be reached")
+        val wrong = com.zaxxer.hikari.pool.HikariPool.PoolInitializationException(org.postgresql.util.PSQLException("password authentication failed", org.postgresql.util.PSQLState.INVALID_PASSWORD))
+        kotlin.test.assertContains(databaseTrouble(wrong, ""), "refused the password")
+    }
+
     /** A new version of the server starts on the database of an older one and adds what is missing. */
     @Test fun aDatabaseFromTheFirstVersionIsBroughtUpToDate() {
         val shop = Shop()

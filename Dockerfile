@@ -17,5 +17,5 @@ COPY --from=build /src/server/build/install/bookwatch /app
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=60 -Djava.awt.headless=true" OMP_THREAD_LIMIT=2
 VOLUME ["/data", "/inbox"]
 EXPOSE 8080
-HEALTHCHECK --interval=60s --timeout=5s --start-period=60s --retries=3 CMD curl -fsS http://localhost:8080/api/v1/health || exit 1
+HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=3 CMD curl -fsS http://localhost:8080/api/v1/health || exit 1
 ENTRYPOINT ["/app/bin/bookwatch"]

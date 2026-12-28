@@ -1,6 +1,8 @@
 package com.bookwatch.shared.domain
 
 import com.bookwatch.shared.money.roundDiv
+import com.bookwatch.shared.access.Area
+import com.bookwatch.shared.schema.Company
 import com.bookwatch.shared.schema.DocType
 import com.bookwatch.shared.schema.Document
 import com.bookwatch.shared.schema.Project
@@ -8,6 +10,7 @@ import com.bookwatch.shared.schema.Tables
 import com.bookwatch.shared.schema.Txn
 import com.bookwatch.shared.schema.TxnType
 import com.bookwatch.shared.store.Store
+import com.bookwatch.shared.store.link
 
 /** One piece of income or spending, already split by category. Spending is positive; [income] says which it is. */
 data class Flow(val date: String, val income: Boolean, val cents: Long, val categoryId: String?, val category: String, val partyId: String?, val projectId: String?, val assetId: String?, val companyId: String)
@@ -19,9 +22,23 @@ data class ProjectCost(val invoiced: Long, val purchases: Long, val labor: Long,
     val profit get() = invoiced - cost
 }
 
+/** When income and spending count. Both are worked out from the same records, so a company can switch at any time. */
+enum class Accounting(val key: String, val label: String, val hint: String) {
+    Cash("cash", "Cash", "Income counts when it was received and spending when it was paid."),
+    Accrual("accrual", "Accrual", "Invoices count on their own date, paid or not, and so do purchase invoices. Other income and spending counts on the day it happened.");
+
+    companion object {
+        fun of(c: Company?) = entries.firstOrNull { it.key == c?.accounting } ?: Cash
+
+        /** Shown before a company switches. */
+        fun warning(to: Accounting) = "The summary of every year is worked out again the ${to.label.lowercase()} way, closed years included, so income and profit will differ from what you saw before. Your records don't change, and you can switch back.\n\n" +
+            "This doesn't change how you file your taxes. If you have already filed the other way, the IRS generally wants to approve a change first (Form 3115). Ask your accountant before you switch."
+    }
+}
+
 /**
- * Where the money came from and went. Counted on a cash basis, the way most small businesses file: income when it
- * was received, spending when it was paid. Sales tax collected isn't income; it is kept apart as money owed to the state.
+ * Where the money came from and went, cash or accrual as each company has it set. Sales tax isn't income; it is kept
+ * apart as money owed to the state.
  */
 class Reports(private val store: Store, private val time: TimeBook) {
 
@@ -31,9 +48,20 @@ class Reports(private val store: Store, private val time: TimeBook) {
         val docs = store.of(Tables.document, companies).associateBy { it.id }
         val splits = store.of(Tables.txnSplit, companies).groupBy { it.txnId }
         val billLines = store.of(Tables.line, companies, "document_id IN (SELECT id FROM document WHERE type = 'bill')").groupBy { it.documentId }
+        val accrual = companies.filter { Accounting.of(store.get(Tables.company, it)) == Accounting.Accrual }.toSet()
         val out = ArrayList<Flow>()
+        // Accrual: invoices and purchase invoices count themselves…
+        docs.values.filter { it.companyId in accrual && counts(it) && it.date.orEmpty() >= from && it.date.orEmpty() < toExclusive }.forEach { d ->
+            fun add(cents: Long, category: String?, project: String?, fallback: String) {
+                if (cents != 0L) out += Flow(d.date!!, d.type == DocType.INVOICE, cents, category, names[category] ?: fallback, d.partyId, project ?: d.projectId, d.assetId, d.companyId)
+            }
+            if (d.type == DocType.INVOICE) { tax += d.taxCents; add(d.totalCents - d.taxCents, null, null, "Invoices") }
+            else spread(d.totalCents, billLines[d.id].orEmpty().map { Triple(it.categoryId, it.projectId, it.amountCents) }) { c, p, cents -> add(cents, c, p, "Purchase invoices") }
+        }
         store.of(Tables.txn, companies, "type != 'transfer' AND date >= ? AND date < ?", listOf(from, toExclusive), "date").forEach { t ->
             val doc = docs[t.documentId]
+            // …so what was paid on them doesn't count again.
+            if (t.companyId in accrual && doc != null && counts(doc)) return@forEach
             val income = t.type == TxnType.INCOME
             fun add(cents: Long, category: String?, project: String?, asset: String?, fallback: String = "No category") {
                 if (cents != 0L) out += Flow(t.date, income, cents, category, names[category] ?: fallback, t.partyId, project ?: t.projectId ?: doc?.projectId, asset ?: t.assetId, t.companyId)
@@ -51,6 +79,18 @@ class Reports(private val store: Store, private val time: TimeBook) {
             }
         }
         return out to tax
+    }
+
+    /** Whether a document is income or spending of its own under accrual accounting. */
+    private fun counts(d: Document) = d.type == DocType.INVOICE && d.status !in listOf("draft", "cancelled") || d.type == DocType.BILL && d.status != "cancelled"
+
+    /** What the numbers of [companies] mean, for under the summary. */
+    fun basis(companies: List<String>): String {
+        val by = companies.groupBy { Accounting.of(store.get(Tables.company, it)) }
+        val blind = by[Accounting.Accrual].orEmpty().any { id -> store.link(id)?.accessRules()?.let { !it.view(Area.Sales) || !it.view(Area.Purchasing) } == true }
+        val text = if (by.size < 2) by.keys.firstOrNull()?.let { "${it.label} accounting. ${it.hint}" }.orEmpty()
+        else Accounting.entries.joinToString(" ") { a -> "${a.label} accounting for ${by[a].orEmpty().map { store.get(Tables.company, it)?.name.orEmpty() }.sorted().joinToString(", ")}." }
+        return text + (if (blind) " You can't see all invoices here, so payments are counted for those instead." else "") + " Sales tax isn't income."
     }
 
     private fun taxShare(t: Txn, invoice: Document): Long = if (invoice.totalCents == 0L) 0 else roundDiv(t.amountCents * invoice.taxCents, invoice.totalCents)

@@ -239,7 +239,7 @@ private fun CompanyPage(id: String) {
                 Section("Hourly rates", action = { if (e) TextButton({ nav.open { RatePage(null, id) } }) { Text("Add") } }) { a.rates.forEach { r -> ListRow(r.name, r.overtimeDailyMinutes?.let { "Overtime after ${it / 60.0} h a day" }.orEmpty(), "${co.cash(id, r.hourlyCents)}/h", modifier = if (e) Modifier.clickable { nav.open { RatePage(r.id, id) } } else Modifier) }; if (a.rates.isEmpty()) Note("None yet.") }
                 Section("Sales taxes", action = { if (e) TextButton({ nav.open { TaxPage(null, id) } }) { Text("Add") } }) { a.taxes.forEach { r -> ListRow(r.name, listOfNotNull("materials".takeIf { r.taxMaterials }, "labor".takeIf { r.taxLabor }, "purchases charged on".takeIf { r.taxPurchases }, "mileage".takeIf { r.taxMileage }).joinToString(", ").ifEmpty { "nothing" }.let { "On $it" }, formatPercent(r.percent), modifier = if (e) Modifier.clickable { nav.open { TaxPage(r.id, id) } } else Modifier) }; if (a.taxes.isEmpty()) Note("None yet.") }
             }
-            if (a.rules.edit(Area.Admin)) YearsSection(a.c)
+            if (a.rules.edit(Area.Admin)) { AccountingSection(a.c); YearsSection(a.c) }
             if (a.rules.view(Area.Admin)) Section("History", action = { if (a.server != null) TextButton({ nav.open { HistoryPage(id) } }) { Text("Show") } }) {
                 Note(if (a.server != null) "Everything anyone has changed in this company: who, when, and what it was before." else "The server keeps track of who changed what. This company is only on this phone, so it has no history.")
             }
@@ -303,6 +303,19 @@ private fun TaxPage(id: String?, company: String) = RowPage(Tables.taxRate, id, 
     Note("What it applies to. That differs from state to state.", Modifier.padding(top = 8.dp))
     f.Check("Materials", r::taxMaterials); f.Check("Labor", r::taxLabor); f.Check("Purchases charged on", r::taxPurchases); f.Check("Mileage", r::taxMileage)
     Note("Every line of a quote or invoice can still be changed by hand. Existing documents stay as they are.")
+}
+
+/** Cash or accrual, with a warning before it changes. */
+@Composable
+private fun AccountingSection(c: Company) {
+    val core = LocalCore.current; var asking by remember { mutableStateOf<Accounting?>(null) }; val now = Accounting.of(c)
+    Section("Accounting") {
+        Setting("Income and spending count as", Accounting.entries.map { it to it.label }, now) { if (it != now) asking = it }
+        Note(now.hint)
+    }
+    asking?.let { to ->
+        ConfirmDeleteDialog("Switch to ${to.label.lowercase()} accounting?", Accounting.warning(to), { asking = null; core.act({ core.say("${to.label} accounting is on.") }) { core.store.get(Tables.company, c.id)?.let { it.accounting = to.key; core.store.save(it) } } }, { asking = null }, "Switch")
+    }
 }
 
 /** Finished years nobody can change until they are unlocked. */

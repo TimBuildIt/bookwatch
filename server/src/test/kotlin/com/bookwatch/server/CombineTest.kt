@@ -102,6 +102,29 @@ class CombineTest : Bench() {
         assertEquals(1, a.store.list(Tables.party).size)
     }
 
+    /** Without the invoice, a phone would take the sales tax in the payment for income. */
+    @Test
+    fun anOldInvoicePaidThisYearStaysOnThePhone() {
+        val shop = Shop()
+        val a = shop.owner
+        val tax = Tables.taxRate.new(shop.company) { name = "State"; percent = 10_000 }.also { a.store.save(it) }
+        fun invoice(paidOn: String) = a.documents.new(shop.company, DocType.INVOICE) { date = "${year - 1}-11-01"; status = "sent" }.also {
+            a.documents.setTax(it, tax.id)
+            a.documents.save(it, listOf(Tables.line.new(shop.company) { description = "Deck"; unitPrice = 1_000_000; amountCents = 10_000; taxable = true }))
+            a.documents.savePayment(it, a.documents.newPayment(it).apply { date = paidOn })
+        }
+        val late = invoice("$year-01-05"); invoice("${year - 1}-12-01")
+        a.sync(shop.company)
+        a.store.saveKeepRules(shop.company, KeepRules(years = 0)); a.sync(shop.company)
+        val fresh = shop.ownerPhone().also { it.store.saveKeepRules(shop.company, KeepRules(years = 0)); it.sync(shop.company) }
+        listOf(a, fresh).forEach { p ->
+            assertEquals(listOf(late.id), p.store.list(Tables.document).map { it.id })
+            val sum = com.bookwatch.shared.domain.Reports(p.store, p.time).summary(listOf(shop.company), "$year-01-01", "${year + 1}-01-01")
+            assertEquals(10_000L to 1_000L, sum.income to sum.salesTax)
+            assertEquals(22_000, p.books.balances(shop.company).values.sum())
+        }
+    }
+
     @Test
     fun oldRowsLeaveThePhoneButTheTotalsStay() {
         val shop = Shop()

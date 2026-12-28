@@ -6,7 +6,10 @@
 - Lines typed by hand can be marked as labor
 - An invoice keeps its tax when the percentage changes later
 - Years can be closed against changes, and unlocked to correct a mistake
+- Cash or accrual accounting for each company, with a warning before it changes
 - History: everything anyone changed in a company, who did it, when, and what it was before
+- When the server can't reach its database or the password is wrong, its log says so in plain words
+- Fixed: a phone keeping only recent years counted the sales tax in a late payment as income
 - Fixed: the app's pickers still offered archived customers, items and accounts
 
 Update the server first, then the app. An older app keeps working, but doesn't know about closed years until it is updated.

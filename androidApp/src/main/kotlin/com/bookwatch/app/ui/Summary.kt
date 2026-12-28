@@ -55,7 +55,7 @@ private class ChartColors(val income: Color, val spending: Color, val grid: Colo
 private fun chartColors() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) ChartColors(Color(0xFF257DE0), Color(0xFFF47230), Color(0xFFE7E7E7), Color(0xFFC2C2C2)) else ChartColors(Color(0xFF338CED), Color(0xFFE76624), Color(0xFF303030), Color(0xFF474747))
 
 private class Month(val from: LocalDate, val income: Long, val spending: Long)
-private class Sums(val money: MoneySummary, val months: List<Month>, val spendingBy: List<Pair<String, Long>>, val incomeBy: List<Pair<String, Long>>, val worked: kotlin.time.Duration, val earned: Long, val owed: Long, val owe: Long)
+private class Sums(val money: MoneySummary, val months: List<Month>, val spendingBy: List<Pair<String, Long>>, val incomeBy: List<Pair<String, Long>>, val worked: kotlin.time.Duration, val earned: Long, val owed: Long, val owe: Long, val basis: String)
 private const val NOW = 40
 
 @Composable
@@ -74,7 +74,7 @@ fun SummaryPage() {
         val sheet = c.time.timesheet(list, a, b, c.periods)
         return Sums(
             c.reports.summary(flows, tax), generateSequence(a) { it.plus(1, DateTimeUnit.MONTH) }.takeWhile { it < b }.map { m -> val key = m.toString().take(7); Month(m, flows.filter { it.income && it.date.startsWith(key) }.sumOf { it.cents }, flows.filter { !it.income && it.date.startsWith(key) }.sumOf { it.cents }) }.toList(),
-            top(false) { it.category }, top(true) { f -> f.partyId?.let { parties[it] } ?: f.category }, sheet.worked(a, b), sheet.amount(a, b) ?: 0, c.reports.open(list, DocType.INVOICE).sumOf { it.second }, c.reports.open(list, DocType.BILL).sumOf { it.second },
+            top(false) { it.category }, top(true) { f -> f.partyId?.let { parties[it] } ?: f.category }, sheet.worked(a, b), sheet.amount(a, b) ?: 0, c.reports.open(list, DocType.INVOICE).sumOf { it.second }, c.reports.open(list, DocType.BILL).sumOf { it.second }, c.reports.basis(list),
         )
     }
     PlainPage("Summary", actions = {
@@ -103,11 +103,11 @@ fun SummaryPage() {
                     val s by load("txn", "txn_split", "document", "line", "category", "party", "time_entry", "time_pause", key = a to only) { sums(it, a, b) }
                     val v = s ?: return@HorizontalPager Loading()
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                        Tiles(Tile(co.cash(v.money.income), "Income"), Tile(co.cash(v.money.spending), "Spending"), Tile(co.cash(v.money.profit), if (v.money.profit < 0) "Loss" else "Profit", v.money.profit < 0), Tile(co.cash(v.money.salesTax), "Sales tax collected"), Tile(v.worked.formatHm(), "Worked"), Tile(co.cash(v.earned), "Worth of work"), Tile(co.cash(v.owed), "Customers owe us"), Tile(co.cash(v.owe), "We owe suppliers"))
+                        Tiles(Tile(co.cash(v.money.income), "Income"), Tile(co.cash(v.money.spending), "Spending"), Tile(co.cash(v.money.profit), if (v.money.profit < 0) "Loss" else "Profit", v.money.profit < 0), Tile(co.cash(v.money.salesTax), "Sales tax"), Tile(v.worked.formatHm(), "Worked"), Tile(co.cash(v.earned), "Worth of work"), Tile(co.cash(v.owed), "Customers owe us"), Tile(co.cash(v.owe), "We owe suppliers"))
                         if (kind == PeriodKind.Year) Section("Per month") { MonthChart(v.months) }
                         Section("Where the money went") { Bars(v.spendingBy, chartColors().spending) }
                         Section("Where it came from") { Bars(v.incomeBy, chartColors().income) }
-                        Note("Income counts when it was received and spending when it was paid. Sales tax you collect isn't income.", Modifier.padding(8.dp))
+                        Note(v.basis, Modifier.padding(8.dp))
                     }
                 }
             }

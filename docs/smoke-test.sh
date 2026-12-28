@@ -20,6 +20,10 @@ post /companies "{\"id\":\"$company\",\"memberId\":\"$member\",\"name\":\"Smoke 
 curl -fsS "http://localhost:$PORT/" | grep -q BookWatch
 echo "ok: setup, company and web page"
 
+# With the wrong password the log has to say so. That takes a minute, so it runs beside the rest.
+(timeout 150 docker compose -p bookwatch-smoke -f "$root/docker-compose.yml" --env-file /dev/null run --rm --no-deps -T -e DB_PASSWORD=wrong bookwatch > "$work/wrong.log" 2>&1 || true) &
+wrong=$!
+
 # A receipt in the shared folder is read by itself and waits for approval.
 cp "$root/docs/test-receipt.png" "$INBOX_PATH/"
 for i in $(seq 90); do found=$(sql "select vendor_name || '|' || total_cents || '|' || tax_cents || '|' || date || '|' || status from receipt"); [ -n "$found" ] && break; sleep 1; done
@@ -39,3 +43,7 @@ wait_up
 [ "$(curl -fsS -H "Authorization: Bearer $token" "$api/me" | jq -r '.companies[0].name')" = "Smoke Test" ]
 [ "$(sql 'select count(*) from receipt')" = 1 ]
 echo "ok: backup and restore"
+
+wait $wrong
+grep -q "can't start: the database refused the password" "$work/wrong.log" || { tail -30 "$work/wrong.log"; exit 1; }
+echo "ok: a wrong database password is explained"

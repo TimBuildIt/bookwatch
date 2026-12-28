@@ -42,6 +42,15 @@ in type, not in shape. A line remembers the line it came from; that is how parti
 
 **Permissions are a level per area.** `Access.kt` holds the rules. The app uses them to hide things, the server to refuse.
 
+**Cash or accrual is only a way of counting.** Each company has the setting, and `Reports.flows` follows it. Nothing that
+depends on it is stored, so a company can switch at any time without its records changing.
+
+**Closed years are checked twice.** `ClosedYears.kt` decides. The app asks it before saving and the server before
+accepting. What belongs to a later year still works, such as paying an old invoice.
+
+**The history is the log that sync needs anyway.** The server writes every change to `_log`, with the old and new value.
+Companies that only live on a phone have no history.
+
 **The web page is a client like the phone.** The server keeps a small SQLite store for each person who is signed in to it
 and runs the same shared code on it. Web and app can't calculate differently, and permissions apply to it the same way.
 

@@ -209,6 +209,7 @@ Everything above is the general direction. This part says what BookWatch is. **W
 - **Receipts** from the server's inbox folder or the phone become suggestions. Nothing reaches the books until a person approves it, and the picture stays linked.
 
 - **Sales tax** is a rate plus what it applies to (materials, labor, purchases charged on, mileage), because states differ. The rate comes from the customer, otherwise the company. `Documents.taxed` decides for each line, and a person can overrule it.
+- **Cash or accrual** is a setting per company that only changes how `Reports.flows` counts. Never store anything that depends on it. Under accrual an invoice counts on its date and its payments don't count again.
 - **Closed years** (`ClosedYears.kt`) can't be changed until someone in charge unlocks them. What belongs to a later year still works: paying an old invoice, invoicing old hours, ticking off a bank line. A new table with money, time or stock in it needs a line there.
 - **History** comes from the server's `_log`, which records every change to a company's records. Anything that writes to the server's tables must go through `Books.write`, or the change is missing from it.
 

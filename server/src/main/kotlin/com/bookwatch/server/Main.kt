@@ -79,12 +79,30 @@ class Server(val db: Db, setupCode: String?, data: File, inbox: File?) {
 
 fun main() {
     fun env(name: String, default: String? = null) = System.getenv(name)?.takeIf { it.isNotBlank() } ?: default ?: error("Set $name.")
-    val db = Db(env("DB_URL", "jdbc:postgresql://db:5432/bookwatch"), env("DB_USER", "bookwatch"), env("DB_PASSWORD"))
+    val url = env("DB_URL", "jdbc:postgresql://db:5432/bookwatch"); val password = env("DB_PASSWORD")
+    // Docker starts a container that stopped again and again, which only shows as "starting". The log has to say why.
+    val db = try { Db(url, env("DB_USER", "bookwatch"), password) } catch (e: Exception) {
+        log.error("BookWatch can't start: {}", databaseTrouble(e, url))
+        kotlin.system.exitProcess(1)
+    }
     val server = Server(db, System.getenv("SETUP_CODE"), File(env("DATA_DIR", "/data")), File(env("INBOX_DIR", "/inbox")))
     server.inbox.start()
     log.info("BookWatch {} is ready.{}", VERSION, if (server.reader.ocrAvailable) "" else " Pictures of receipts can't be read here (tesseract isn't installed); PDFs with text can.")
     if (server.auth.setupNeeded()) log.info("First start: open this server in a browser and enter the setup code {}", server.auth.setupCode)
     server.http(env("PORT", "8080").toInt()).start(wait = true)
+}
+
+/** What is wrong with the database, in words that say what to do. */
+fun databaseTrouble(e: Throwable, url: String): String {
+    val causes = generateSequence(e) { it.cause?.takeIf { c -> c !== it } }.take(10).toList()
+    val state = causes.filterIsInstance<java.sql.SQLException>().firstNotNullOfOrNull { x -> x.sqlState?.takeIf { it.isNotEmpty() } }.orEmpty()
+    val said = causes.last().message.orEmpty().lines().first()
+    return when {
+        state == "28P01" || state == "28000" -> "the database refused the password. DB_PASSWORD and POSTGRES_PASSWORD must be the same. PostgreSQL only takes over the password the first time it starts, " +
+            "so changing it afterwards has no effect: put the first one back, or, if there is nothing in the books yet, stop the app, empty the db folder and start again."
+        state.startsWith("08") -> "the database at $url can't be reached. Look at the log of the db container; often it may not write to its folder."
+        else -> "the database answered: $said"
+    }
 }
 
 private suspend fun ApplicationCall.bytes(max: Long): ByteArray {

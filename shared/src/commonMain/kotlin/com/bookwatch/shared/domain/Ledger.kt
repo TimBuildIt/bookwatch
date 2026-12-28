@@ -43,7 +43,9 @@ object Ledger {
         val f = day(from)
         val c = q(company)
         val inProjects = if (projects.isEmpty()) "1=0" else "project_id IN (${projects.joinToString { q(it) }})"
-        val doc = "(date IS NULL OR date >= $f OR status NOT IN ($finals) OR $inProjects)"
+        // An old invoice paid lately is needed to tell how much of the payment is sales tax.
+        val paidLately = "id IN (SELECT document_id FROM txn WHERE company_id = $c AND deleted_at IS NULL AND document_id IS NOT NULL AND date >= $f)"
+        val doc = "(date IS NULL OR date >= $f OR status NOT IN ($finals) OR $paidLately OR $inProjects)"
         val openDocs = "SELECT id FROM document WHERE company_id = $c AND deleted_at IS NULL AND status NOT IN ($finals)"
         val txn = "(date >= $f OR document_id IN ($openDocs) OR work_order_id IN ($openDocs) OR $inProjects)"
         val time = "(start_at >= $fromMillis OR end_at IS NULL OR work_order_id IN ($openDocs) OR invoice_id IN ($openDocs) OR $inProjects)"

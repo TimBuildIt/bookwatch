@@ -1,6 +1,7 @@
 package com.bookwatch.server
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.bookwatch.shared.domain.Accounting
 import com.bookwatch.shared.domain.Billing
 import com.bookwatch.shared.domain.BookException
 import com.bookwatch.shared.domain.DocKind
@@ -267,6 +268,7 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
             documents.setDue(d)
             obj("tax_rate_id" to d.taxRateId, "tax_percent" to d.taxPercent, "due_on" to d.dueOn, "taxable" to lines.associate { it.id to if (it.taxable) 1 else 0 }) to false
         }
+        "accounting" -> any(Accounting.entries.map { mapOf("key" to it.key, "label" to it.label, "hint" to it.hint, "warning" to Accounting.warning(it)) }) to false
         "closeYear" -> {
             val c = need(Tables.company, q.str("company"))
             if (store.link(c.id)?.accessRules()?.edit(Area.Admin) != true) throw Refused(403, "You don't have permission to change company settings.")
@@ -411,7 +413,7 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
         fun top(income: Boolean, by: (com.bookwatch.shared.domain.Flow) -> String) = flows.filter { it.income == income }.groupBy(by).map { (k, l) -> mapOf("name" to k, "cents" to l.sumOf { it.cents }) }.sortedByDescending { it["cents"] as Long }
         val sheet = time.timesheet(cs, from, to, periods)
         return obj(
-            "income" to sum.income, "spending" to sum.spending, "profit" to sum.profit, "tax" to sum.salesTax, "months" to months,
+            "basis" to reports.basis(cs), "income" to sum.income, "spending" to sum.spending, "profit" to sum.profit, "tax" to sum.salesTax, "months" to months,
             "spendingBy" to top(false) { it.category }, "incomeBy" to top(true) { f -> f.partyId?.let { parties[it] } ?: f.category },
             "seconds" to sheet.worked(from, to).inWholeSeconds, "earned" to sheet.amount(from, to),
             "owedToUs" to reports.open(cs, DocType.INVOICE).sumOf { it.second }, "weOwe" to reports.open(cs, DocType.BILL).sumOf { it.second },

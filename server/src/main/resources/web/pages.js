@@ -507,8 +507,8 @@ pages.summary = async () => {
     const text = [['Kind', 'Name', 'Amount'], ...s.incomeBy.map((x) => [q('Income'), q(x.name), n(x.cents)]), ...s.spendingBy.map((x) => [q('Spending'), q(x.name), n(x.cents)]), [q('Result'), q('Profit'), n(s.profit)], [q('Owed on'), q('Sales tax'), n(s.tax)]].map((r) => r.join(',')).join('\r\n');
     el('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/csv' })), download: `BookWatch ${span(sumPeriod)[2]}.csv` }).click();
   })), stepper(sumPeriod, ['month', 'year']),
-  el('div.tiles', {}, tile(money(s.income), 'Income'), tile(money(s.spending), 'Spending'), tile(money(s.profit), s.profit < 0 ? 'Loss' : 'Profit'), tile(money(s.tax), 'Sales tax collected'), tile(hours(s.seconds), 'Worked'), tile(money(s.earned), 'Worth of work'), tile(money(s.owedToUs), 'Customers owe us'), tile(money(s.weOwe), 'We owe suppliers')),
-  sumPeriod.kind === 'year' ? card('Per month', monthChart(s.months)) : null, el('div.two', {}, card('Where the money went', bars(s.spendingBy, true)), card('Where it came from', bars(s.incomeBy)))];
+  el('div.tiles', {}, tile(money(s.income), 'Income'), tile(money(s.spending), 'Spending'), tile(money(s.profit), s.profit < 0 ? 'Loss' : 'Profit'), tile(money(s.tax), 'Sales tax'), tile(hours(s.seconds), 'Worked'), tile(money(s.earned), 'Worth of work'), tile(money(s.owedToUs), 'Customers owe us'), tile(money(s.weOwe), 'We owe suppliers')),
+  sumPeriod.kind === 'year' ? card('Per month', monthChart(s.months)) : null, el('div.two', {}, card('Where the money went', bars(s.spendingBy, true)), card('Where it came from', bars(s.incomeBy))), el('p.dim', { textContent: s.basis })];
 };
 
 // ---- Settings
@@ -535,6 +535,12 @@ pages.settings = async () => {
   if (c && can('admin', 'edit', c)) {
     const closed = new Set(((await names('company'))[c].closed_years || '').split(',').filter(Boolean).map(Number)), now = new Date().getFullYear();
     const years = [...new Set([...Array.from({ length: 7 }, (_, i) => now - 1 - i), ...closed])].sort((a, b) => b - a);
+    const own = (await names('company'))[c], ways = await desk('accounting'), way = { accounting: own.accounting || 'cash' }, hint = el('p.dim', { textContent: ways.find((w) => w.key === way.accounting).hint });
+    out.push(card('Accounting', field({ k: 'accounting', label: 'Income and spending count as', type: 'select', options: () => ways.map((w) => [w.key, w.label]) }, way, async () => {
+      const to = ways.find((w) => w.key === way.accounting);
+      if (confirm(`Switch ${own.name} to ${to.label.toLowerCase()} accounting?\n\n${to.warning}`)) { try { await change('save', { table: 'company', row: { id: c, company_id: c, accounting: to.key } }); say('Saved.', true); } catch (e) { say(e.message); } }
+      render();
+    }), hint));
     out.push(card('Closed years', el('p.dim', { textContent: 'Nobody can change the invoices, money, time and stock of a closed year. Invoices from it can still be paid. If you find a mistake, unlock the year, correct it, and close it again.' }), el('table', {}, years.map((y) => el('tr', {}, el('td', {}, el('b', { textContent: y })), el('td', { textContent: closed.has(y) ? 'Closed' : 'Open' }), el('td.num', {}, btn(closed.has(y) ? 'warm' : '', closed.has(y) ? 'Unlock' : 'Close', async () => {
       if (!confirm(closed.has(y) ? `Unlock ${y}? Its records can then be changed again until you close it.` : `Close ${y}? Its invoices, money, time and stock can’t be changed until you unlock it.`)) return;
       await change('closeYear', { company: c, year: y, close: !closed.has(y) }); render();

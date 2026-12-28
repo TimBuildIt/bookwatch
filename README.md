@@ -64,6 +64,9 @@ You need something that runs Docker. BookWatch is two containers in one file: th
 3. Open the log of the `bookwatch` container. It shows a **setup code**.
 4. Open `http://<your server>:8080`, enter the code and make your login.
 
+If it stays on “starting”, that log says why. Most often the two passwords differ: `DB_PASSWORD` and `POSTGRES_PASSWORD`
+must be the same. PostgreSQL only takes over its password the first time it starts, so later on correct `DB_PASSWORD`.
+
 To scan receipts from the network, share the `inbox` folder over SMB. BookWatch makes a folder in it for each company.
 
 ### Any other computer with Docker

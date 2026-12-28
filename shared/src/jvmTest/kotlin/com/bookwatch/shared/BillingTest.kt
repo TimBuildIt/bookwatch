@@ -135,6 +135,47 @@ class BillingTest {
     }
 
     @Test
+    fun cashCountsPaymentsAndAccrualCountsInvoices(): Unit = with(w) {
+        val tax = Tables.taxRate.new(company) { name = "State"; percent = 10_000 }.also { store.save(it) }
+        val tools = Tables.category.new(company) { name = "Tools" }
+        val wood = Tables.category.new(company) { name = "Wood" }
+        store.save(tools, wood)
+        fun doc(type: String, on: String, vararg lines: com.bookwatch.shared.schema.Line) = documents.new(company, type) { partyId = customer.id; date = on; status = if (type == DocType.BILL) "open" else "sent" }
+            .also { if (type == DocType.INVOICE) documents.setTax(it, tax.id); documents.save(it, lines.toList()) }
+        fun pay(d: com.bookwatch.shared.schema.Document, on: String, cents: Long) = documents.savePayment(d, documents.newPayment(d).apply { date = on; amountCents = cents })
+        // Invoiced in December for 1,000 and 100 tax, half of it paid in January.
+        val job = doc(DocType.INVOICE, "2026-12-10", line("Deck", 1000, 10_000_000, tax = true))
+        pay(job, "2027-01-05", 55_000)
+        val bill = doc(DocType.BILL, "2026-12-11", line("Saw", 1000, 3_000_000) { categoryId = tools.id }, line("Boards", 1000, 1_000_000) { categoryId = wood.id })
+        pay(bill, "2027-01-06", 40_000)
+        // None of these is income or spending yet, whichever way it counts.
+        documents.save(documents.new(company, DocType.INVOICE) { partyId = customer.id; date = "2026-12-12" }, listOf(line("Draft", 1000, 990_000)))
+        store.save(doc(DocType.INVOICE, "2026-12-12", line("Void", 1000, 990_000)).apply { status = "cancelled" })
+        // Bought at a counter: the same day both ways.
+        books.save(Tables.txn.new(company) { date = "2026-12-20"; amountCents = 700; accountId = bank }, emptyList())
+
+        fun sums(from: String, to: String) = reports.summary(listOf(company), from, to).let { listOf(it.income, it.spending, it.salesTax) }
+        fun year2026() = sums("2026-01-01", "2027-01-01")
+        fun year2027() = sums("2027-01-01", "2028-01-01")
+        assertEquals(listOf(0L, 700L, 0L), year2026())
+        assertEquals(listOf(50_000L, 40_000L, 5_000L), year2027())
+        assertTrue("Cash accounting" in reports.basis(listOf(company)))
+
+        val before = Tables.all.filter { it != Tables.company }.map { store.list(it) }
+        store.save(store.get(Tables.company, company)!!.apply { accounting = "accrual" })
+        assertEquals(listOf(100_000L, 40_700L, 10_000L), year2026())
+        assertEquals(listOf(0L, 0L, 0L), year2027())
+        val spent = reports.flows(listOf(company), "2026-01-01", "2027-01-01").first.filter { !it.income }.associate { it.category to it.cents }
+        assertEquals(mapOf("Tools" to 30_000L, "Wood" to 10_000L, "No category" to 700L), spent)
+        assertTrue("Accrual accounting" in reports.basis(listOf(company)))
+        assertEquals(55_000, reports.open(listOf(company), DocType.INVOICE).sumOf { it.second })
+        // Only the counting differs: no record was touched, and it can be switched back.
+        assertEquals(before, Tables.all.filter { it != Tables.company }.map { store.list(it) })
+        store.save(store.get(Tables.company, company)!!.apply { accounting = "cash" })
+        assertEquals(listOf(50_000L, 40_000L, 5_000L), year2027())
+    }
+
+    @Test
     fun transfersMoveMoneyWithoutBeingIncome(): Unit = with(w) {
         val cash = store.list(Tables.moneyAccount).first { it.kind == "cash" }.id
         books.save(Tables.txn.new(company) { type = TxnType.TRANSFER; date = today; amountCents = 2500; accountId = bank; toAccountId = cash }, emptyList())

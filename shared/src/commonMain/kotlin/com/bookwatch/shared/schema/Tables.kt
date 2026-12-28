@@ -29,6 +29,8 @@ class Company(t: TableDef<Company>) : Entity(t) {
     var mileagePrice by number()
     var defaultMarkupPercent by number()
     var personal by flag()
+    /** "cash" or "accrual": when income and spending count in the summary. Changes no records. See domain/Reports. */
+    var accounting by text("cash")
     /** Years that are finished, like "2024,2025". See domain/ClosedYears. */
     var closedYears by text()
 }
