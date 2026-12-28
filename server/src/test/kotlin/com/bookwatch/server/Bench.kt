@@ -134,6 +134,8 @@ abstract class Bench {
                 it.createStatement().execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${names[this]}'")
                 it.createStatement().execute("CREATE DATABASE $name TEMPLATE ${names[this]}")
             }
+            // The server's pool only checks connections that were idle for half a second; before that it would use a cut one.
+            Thread.sleep(700)
             return name
         }
 
