@@ -88,9 +88,16 @@ fun main() {
     val server = Server(db, System.getenv("SETUP_CODE"), File(env("DATA_DIR", "/data")), File(env("INBOX_DIR", "/inbox")))
     server.inbox.start()
     log.info("BookWatch {} is ready.{}", VERSION, if (server.reader.ocrAvailable) "" else " Pictures of receipts can't be read here (tesseract isn't installed); PDFs with text can.")
-    if (server.auth.setupNeeded()) log.info("First start: open this server in a browser and enter the setup code {}", server.auth.setupCode)
-    server.http(env("PORT", "8080").toInt()).start(wait = true)
+    val port = env("PORT", "8080").toInt()
+    log.info(whereToOpen(System.getenv("SERVER_URL"), port))
+    if (server.auth.setupNeeded()) log.info("First start: open that address and enter the setup code {}", server.auth.setupCode)
+    server.http(port).start(wait = true)
 }
+
+/** A container only knows its own port, not the address of the computer it runs on, so that one can be set. */
+fun whereToOpen(address: String?, port: Int): String = address?.trim()?.takeIf { it.isNotEmpty() }?.let { "Open BookWatch in a browser at $it" }
+    ?: ("Open BookWatch in a browser at http://YOUR-SERVER-IP:$port with the address of the computer it runs on (for TrueNAS, the one you open TrueNAS with). " +
+        "If the ports line of the YAML has another number on its left side, use that one instead of $port. Set SERVER_URL to show the real address here.")
 
 /** What is wrong with the database, in words that say what to do. */
 fun databaseTrouble(e: Throwable, url: String): String {

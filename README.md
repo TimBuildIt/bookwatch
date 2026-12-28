@@ -44,6 +44,7 @@ You need something that runs Docker. BookWatch is two containers in one file: th
        environment:
          DB_PASSWORD: put-a-long-random-text-here
          TZ: America/New_York
+         SERVER_URL: http://192.168.1.20:8080   # your server's address; it is only shown in the log
        volumes:
          - /mnt/tank/bookwatch/files:/data
          - /mnt/tank/bookwatch/inbox:/inbox

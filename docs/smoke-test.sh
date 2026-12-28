@@ -2,7 +2,7 @@
 # Starts BookWatch with docker compose from a clean folder, uses it for real, then checks that a backup can be restored.
 # Needs docker, curl and jq. Run it from the project folder: sh docs/smoke-test.sh
 set -eu
-root=$(pwd); work=$(mktemp -d); export DATA_PATH="$work/data" INBOX_PATH="$work/inbox" DB_PASSWORD=smoke-test SETUP_CODE=SMOKE123 PORT=18080 TZ=UTC
+root=$(pwd); work=$(mktemp -d); export DATA_PATH="$work/data" INBOX_PATH="$work/inbox" DB_PASSWORD=smoke-test SETUP_CODE=SMOKE123 PORT=18080 SERVER_URL=http://localhost:18080 TZ=UTC
 dc() { docker compose -p bookwatch-smoke -f "$root/docker-compose.yml" --env-file /dev/null "$@"; }
 finish() { s=$?; [ $s = 0 ] || dc logs --tail 80; dc down -v >/dev/null 2>&1; docker run --rm -v "$work:/w" alpine sh -c 'rm -rf /w/*' >/dev/null 2>&1; rmdir "$work"; exit $s; }
 trap finish EXIT
@@ -18,6 +18,7 @@ token=$(post /setup '{"code":"SMOKE123","username":"olive","password":"correct h
 company=$(cat /proc/sys/kernel/random/uuid); member=$(cat /proc/sys/kernel/random/uuid)
 post /companies "{\"id\":\"$company\",\"memberId\":\"$member\",\"name\":\"Smoke Test\"}" >/dev/null
 curl -fsS "http://localhost:$PORT/" | grep -q BookWatch
+dc logs bookwatch | grep -q "Open BookWatch in a browser at http://localhost:$PORT"
 echo "ok: setup, company and web page"
 
 # With the wrong password the log has to say so. That takes a minute, so it runs beside the rest.

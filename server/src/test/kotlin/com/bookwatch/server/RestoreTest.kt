@@ -24,6 +24,11 @@ class RestoreTest : Bench() {
         kotlin.test.assertContains(databaseTrouble(wrong, ""), "refused the password")
     }
 
+    @Test fun theLogSaysWhereToOpenIt() {
+        assertEquals("Open BookWatch in a browser at http://192.168.1.20:30080", whereToOpen(" http://192.168.1.20:30080 ", 8080))
+        listOf(null, "").forEach { kotlin.test.assertContains(whereToOpen(it, 8080), "http://YOUR-SERVER-IP:8080 ") }
+    }
+
     /** A new version of the server starts on the database of an older one and adds what is missing. */
     @Test fun aDatabaseFromTheFirstVersionIsBroughtUpToDate() {
         val shop = Shop()
