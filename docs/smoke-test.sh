@@ -24,6 +24,7 @@ echo "ok: setup, company and web page"
 cp "$root/docs/test-receipt.png" "$INBOX_PATH/"
 for i in $(seq 90); do found=$(sql "select vendor_name || '|' || total_cents || '|' || tax_cents || '|' || date || '|' || status from receipt"); [ -n "$found" ] && break; sleep 1; done
 echo "receipt: $found"
+sql "select raw_text from receipt" | sed "s/^/text: /"
 echo "$found" | grep -qi 'river hardware|2097|123|2026-12-14|review'
 echo "ok: receipt read from the inbox folder"
 

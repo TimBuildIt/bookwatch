@@ -56,11 +56,23 @@ class Reader(private val tesseract: String = System.getenv("TESSERACT") ?: "tess
         }
     }
 
+    /**
+     * Line by line first: that keeps the prices with their words. Tesseract's column mode reads all names and then all
+     * prices, but copes better with some odd layouts, so it is tried when no amount was found.
+     */
     private fun picture(file: File): String {
         if (!ocrAvailable) return ""
+        val lines = recognize(file, "6")
+        if (amounts(lines)) return lines
+        return recognize(file, "4").takeIf(::amounts) ?: lines
+    }
+
+    private fun amounts(text: String) = ReceiptParser.parse(text, emptyList(), LocalDate.now().toString()).totalCents > 0
+
+    private fun recognize(file: File, mode: String): String {
         val out = File.createTempFile("ocr", ".txt")
         try {
-            val p = ProcessBuilder(tesseract, file.absolutePath, "stdout", "-l", language, "--psm", "4")
+            val p = ProcessBuilder(tesseract, file.absolutePath, "stdout", "-l", language, "--psm", mode)
                 .redirectOutput(out).redirectError(ProcessBuilder.Redirect.DISCARD).start()
             if (!p.waitFor(2, TimeUnit.MINUTES)) { p.destroyForcibly(); return "" }
             return out.readText()
