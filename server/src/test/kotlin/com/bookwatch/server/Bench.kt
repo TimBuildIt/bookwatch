@@ -130,9 +130,17 @@ abstract class Bench {
         /** A copy of the database as it is now; [start] can begin from it. */
         fun Server.backup(): String {
             val name = "b${count.incrementAndGet()}"
-            postgres.postgresDatabase.connection.use {
-                it.createStatement().execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${names[this]}'")
-                it.createStatement().execute("CREATE DATABASE $name TEMPLATE ${names[this]}")
+            val from = names[this]
+            postgres.postgresDatabase.connection.use { c ->
+                fun sql(s: String) = c.createStatement().use { it.execute(s) }
+                fun sessions() = c.createStatement().use { s -> s.executeQuery("SELECT count(*) FROM pg_stat_activity WHERE datname = '$from'").use { it.next(); it.getInt(1) } }
+                // A database can only be copied while nobody is connected, and the server's pool reconnects at once.
+                sql("ALTER DATABASE $from ALLOW_CONNECTIONS false")
+                try {
+                    val giveUp = System.currentTimeMillis() + 10_000
+                    do { sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$from'"); Thread.sleep(20) } while (sessions() > 0 && System.currentTimeMillis() < giveUp)
+                    sql("CREATE DATABASE $name TEMPLATE $from")
+                } finally { sql("ALTER DATABASE $from ALLOW_CONNECTIONS true") }
             }
             // The server's pool only checks connections that were idle for half a second; before that it would use a cut one.
             Thread.sleep(700)
