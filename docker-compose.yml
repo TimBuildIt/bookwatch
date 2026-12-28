@@ -15,6 +15,7 @@ services:
       TZ: ${TZ:-America/New_York}
       SETUP_CODE: ${SETUP_CODE:-}
       SERVER_URL: ${SERVER_URL:-}
+      UPDATE_CHECK: ${UPDATE_CHECK:-on}
     volumes:
       # Pictures, PDFs and other files
       - ${DATA_PATH:-./data}/files:/data

@@ -162,7 +162,7 @@ fun SettingsPage() = PlainPage("Settings") { pad ->
             Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp)) { BigButton("Pick a folder") { folder.launch(null) }; if (s.receiptFolder != null) TextButton({ core.settings.update { it.copy(receiptFolder = null) } }) { Text("Stop") } }
         }
         if (admins.edit(Area.Admin)) Section("Bring in Timewatch") { Note("In Timewatch, export the database, then pick that file here. Clients become customers, tasks become work orders, and time, rates, invoices and payments come along. Doing it again only adds what is new."); BigButton("Pick the export", modifier = Modifier.padding(top = 8.dp)) { timewatch.launch(arrayOf("*/*")) } }
-        Section("About") { Note("BookWatch ${BuildConfig.VERSION_NAME}. Free software under the MIT license.") }
+        Section("About") { ListRow("BookWatch ${BuildConfig.VERSION_NAME}", "Updates, and what changed in each version", modifier = Modifier.clickable { nav.open { AboutPage() } }) }
     }
 }
 

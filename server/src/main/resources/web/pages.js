@@ -72,8 +72,18 @@ const companyFilter = () => (S.company || S.state.companies.length < 2 ? [] : [{
 // ---- Pages
 const pages = {};
 
+/** New versions: what they bring, and how the server gets them. A container can't replace itself. */
+const notes = (r) => el('ul', {}, r.notes.map((n) => el('li', { textContent: n })));
+const newer = (u, more) => card(`BookWatch ${u.newer[0].version} is available`, el('p', { textContent: `This server runs ${u.version}. In TrueNAS, open Apps, pull the newest image for BookWatch and restart it; with Docker, run “docker compose pull” and “docker compose up -d”. Your books stay as they are. Then update the app on your phones.` }),
+  u.newer.map((r) => [u.newer.length > 1 ? el('b', { textContent: 'Version ' + r.version }) : null, notes(r)]), more || null);
+/** Doesn't hold up the page: GitHub may be slow or out of reach. */
+function newsSlot() {
+  const slot = el('div');
+  if (S.state.admin && localStorage.getItem('later') !== today()) call('GET', '/updates').then((u) => { if (u.newer.length) slot.append(newer(u, el('div.tools', {}, btn('plain', 'Later', () => { localStorage.setItem('later', today()); slot.remove(); })))); }).catch(() => {});
+  return slot;
+}
 pages.home = async () => {
-  const out = [head(`Hello, ${S.state.name.split(' ')[0]}`)];
+  const out = [head(`Hello, ${S.state.name.split(' ')[0]}`), newsSlot()];
   const run = await desk('running');
   const parties = await names('party'), docs = await names('document');
   const quick = [];
@@ -515,6 +525,7 @@ pages.summary = async () => {
 };
 
 // ---- Settings
+let checkNow = false;
 pages.settings = async () => {
   const out = [head('Settings')], st = S.state;
   const linked = st.companies.filter((c) => c.via);
@@ -560,6 +571,10 @@ pages.settings = async () => {
     const conflicts = (await rows('conflict', null, true)).filter((x) => x.company_id === c && !x.resolved);
     if (conflicts.length) out.push(card('Changed on two devices at once', el('p.dim', { textContent: 'The later change was kept. This is what the other one said.' }), el('table', {}, conflicts.map((x) => el('tr', {}, el('td', { textContent: `${x.table_name}: ${x.column_name.replace(/_/g, ' ')}` }), el('td', { textContent: `Kept: ${x.kept ?? ''}` }), el('td', { textContent: `Other: ${x.lost ?? ''}` }), el('td.num', {}, btn('plain', 'OK', async () => { await change('save', { table: 'conflict', row: { ...x, resolved: 1 } }); render(); })))))));
   }
+  const about = await call('GET', '/updates' + (checkNow ? '?now=1' : '')); const asked = checkNow; checkNow = false;
+  if (about.newer.length) out.splice(1, 0, newer(about));
+  out.push(card('About BookWatch ' + about.version, about.checks ? el('div.tools', {}, btn('', 'Look for a new version', () => { checkNow = true; render(); }), el('span.dim', { textContent: about.problem || (about.newer.length ? `Version ${about.newer[0].version} is available.` : asked ? 'You have the newest version.' : 'BookWatch asks GitHub once a day; nothing about you or your books is sent.') })) : null,
+    el('h3', { textContent: 'What changed' }), about.versions.map((r, i) => { const d = el('details', {}, el('summary', { textContent: 'Version ' + r.version + (r.version === about.version ? ' (this one)' : '') }), notes(r)); d.open = i === 0; return d; })));
   out.push(card('Account', el('p', { textContent: `Signed in as ${st.username}.` }), el('div.tools', {}, btn('', 'Change password', async () => { if (await dialog('Change password', [{ k: 'current', label: 'Now', type: 'password', need: true }, { k: 'new', label: 'New, at least 10 characters', type: 'password', need: true }], {}, { save: (x) => call('POST', '/password', x) })) say('Changed.', true); }), btn('danger', 'Sign out', async () => { await call('POST', '/logout').catch(() => {}); setToken(null); location.reload(); }))));
   return out;
 };

@@ -87,6 +87,9 @@ The app refuses to sign in to an address outside your home that isn't HTTPS.
 
 ### Updating, backing up, restoring
 
+The web page says when a newer version is out. It asks GitHub once a day; `UPDATE_CHECK: "off"` under `environment` stops
+that. To update, pull the newest image and restart the app.
+
 See [docs/BACKUP.md](docs/BACKUP.md). Snapshots alone are not a safe backup of a running database.
 
 ## Install the app

@@ -19,6 +19,8 @@ data class AppSettings(
     val firstDayOfWeek: DayOfWeek = DayOfWeek.MONDAY,
     val timerNotification: Boolean = true,
     val reminders: Boolean = true,
+    /** Ask GitHub once a day, when the app opens, whether a newer version is out. */
+    val checkUpdates: Boolean = true,
     /** The company new things go to unless another is picked: the last one used. */
     val company: String? = null,
     /** The vehicle fuel was last added to. */
@@ -38,7 +40,7 @@ class SettingsStore(context: Context) {
     fun update(change: (AppSettings) -> AppSettings) {
         val s = change(state.value)
         prefs.edit().putString("colors", s.colors.name).putString("darkMode", s.darkMode.name).putBoolean("pureBlack", s.pureBlack).putBoolean("holidayThemes", s.holidayThemes)
-            .putString("clock", s.clock.name).putString("firstDayOfWeek", s.firstDayOfWeek.name).putBoolean("timerNotification", s.timerNotification).putBoolean("reminders", s.reminders)
+            .putString("clock", s.clock.name).putString("firstDayOfWeek", s.firstDayOfWeek.name).putBoolean("timerNotification", s.timerNotification).putBoolean("reminders", s.reminders).putBoolean("checkUpdates", s.checkUpdates)
             .putString("company", s.company).putString("vehicle", s.vehicle).putString("receiptFolder", s.receiptFolder).putString("receiptCompany", s.receiptCompany).apply()
         state.value = s
     }
@@ -46,7 +48,7 @@ class SettingsStore(context: Context) {
     private inline fun <reified T : Enum<T>> pick(key: String, default: T): T = enumValues<T>().firstOrNull { it.name == prefs.getString(key, null) } ?: default
     private fun read() = AppSettings(
         pick("colors", ColorSource.App), pick("darkMode", DarkMode.System), prefs.getBoolean("pureBlack", false), prefs.getBoolean("holidayThemes", true), pick("clock", ClockFormat.System),
-        pick("firstDayOfWeek", DayOfWeek.MONDAY), prefs.getBoolean("timerNotification", true), prefs.getBoolean("reminders", true),
+        pick("firstDayOfWeek", DayOfWeek.MONDAY), prefs.getBoolean("timerNotification", true), prefs.getBoolean("reminders", true), prefs.getBoolean("checkUpdates", true),
         prefs.getString("company", null), prefs.getString("vehicle", null), prefs.getString("receiptFolder", null), prefs.getString("receiptCompany", null),
     )
 }

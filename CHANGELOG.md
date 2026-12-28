@@ -1,5 +1,11 @@
 # Changes
 
+## 0.4.0
+
+- BookWatch tells you when a newer version is out: the app when you open it, the web page on Home for whoever is in charge of the server. It asks GitHub at most once a day and can be turned off
+- After an update, the app shows what's new
+- What changed in every version so far, under Settings, About
+
 ## 0.3.0
 
 - Imperial or metric units for each company: miles and gallons, or kilometers and liters. What is already recorded keeps the units it was entered in

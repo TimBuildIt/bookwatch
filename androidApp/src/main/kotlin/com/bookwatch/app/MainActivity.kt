@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
                             when {
                                 companies == null || joined == null -> Loading()
                                 joined == 0 -> NavHost(nav) { Welcome() }
-                                else -> CompositionLocalProvider(LocalCompanies provides companies!!) { NavHost(nav) { Shell() } }
+                                else -> CompositionLocalProvider(LocalCompanies provides companies!!) { NavHost(nav) { Shell() }; com.bookwatch.app.ui.VersionNews() }
                             }
                             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = 72.dp))
                         }

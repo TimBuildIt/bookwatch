@@ -5,6 +5,11 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// The app and the server both show what changed in each version.
+tasks.withType<ProcessResources>().matching { it.name == "jvmProcessResources" }.configureEach {
+    from(rootProject.file("CHANGELOG.md")) { into("bookwatch") }
+}
+
 kotlin {
     // Android, the server and (later) the Windows app all use the JVM build, so this module needs no Android SDK.
     // iOS targets get added here once a Mac build host is available.

@@ -19,7 +19,8 @@ company=$(cat /proc/sys/kernel/random/uuid); member=$(cat /proc/sys/kernel/rando
 post /companies "{\"id\":\"$company\",\"memberId\":\"$member\",\"name\":\"Smoke Test\"}" >/dev/null
 curl -fsS "http://localhost:$PORT/" | grep -q BookWatch
 dc logs bookwatch | grep -q "Open BookWatch in a browser at http://localhost:$PORT"
-echo "ok: setup, company and web page"
+curl -fsS -H "Authorization: Bearer $token" "$api/updates" | jq -e '.versions[0].version == .version' >/dev/null
+echo "ok: setup, company, web page and changelog"
 
 # With the wrong password the log has to say so. That takes a minute, so it runs beside the rest.
 (timeout 150 docker compose -p bookwatch-smoke -f "$root/docker-compose.yml" --env-file /dev/null run --rm --no-deps -T -e DB_PASSWORD=wrong bookwatch > "$work/wrong.log" 2>&1 || true) &

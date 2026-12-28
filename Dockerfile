@@ -2,7 +2,7 @@
 FROM eclipse-temurin:17-jdk AS build
 WORKDIR /src
 ENV BOOKWATCH_SERVER_ONLY=1
-COPY gradlew build.gradle.kts settings.gradle.kts gradle.properties ./
+COPY gradlew build.gradle.kts settings.gradle.kts gradle.properties CHANGELOG.md ./
 COPY gradle gradle
 COPY shared shared
 COPY server server

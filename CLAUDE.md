@@ -230,7 +230,7 @@ Everything above is the general direction. This part says what BookWatch is. **W
 - Access rules live in `shared/.../access/Access.kt`. The app uses them to hide things; the server uses the same rules to refuse things.
 - Every sync rule needs a test that runs against a real PostgreSQL (`server/src/test`).
 - Nothing on the phone may poll. Sync runs when something changed, when the app opens, and a few times a day, and only when there is a network.
-- Bump `versionCode` for each APK, and add the changes to `CHANGELOG.md`.
+- Bump `versionCode` and `versionName` for each APK and `VERSION` in `Main.kt`, all to the same version, and add the changes to `CHANGELOG.md`. The app and the web page show that file to people (`Updates.kt`): a `## version` heading, then one `- ` line per change, each on a single line and in plain words. The GitHub release gets the same text, and the APK must be attached to it, because the update alert links to it.
 
 ## Building and releasing
 
