@@ -1,0 +1,15 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+.kotlin/
+captures/
+# Release signing material must never be committed
+keystore.properties
+*.jks
+*.keystore
+# Server data when run from source
+/data/
+.env

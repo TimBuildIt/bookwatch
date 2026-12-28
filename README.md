@@ -1,0 +1,113 @@
+# BookWatch
+
+Time, jobs, invoices, money, purchases, vehicles, property and receipts in one place, for a small company, for
+yourself, or for both. Android app, web page and your own server. Everything in the app works without a connection.
+
+This is version 0.1, the first one. Keep backups, and try it out before you rely on it.
+
+## What it does
+
+| Area | |
+|---|---|
+| **Time** | Punch in on a work order, breaks, week/month/year calendar, overtime, a notification while the timer runs |
+| **Jobs** | Quote → work order → invoice, each made from the one before. Invoices collect the time, materials and expenses of a work order on one page. Payments, PDF, printing |
+| **Money** | Income, expenses, split expenses, transfers, any number of bank accounts and cards, categories |
+| **Receipts** | Take a picture, share one to the app, or drop pictures and PDFs in a folder on the server or phone. BookWatch reads the store, date, total and tax; you approve it. The picture stays with the entry |
+| **Purchasing** | Suppliers, purchase order → goods receipt → purchase invoice |
+| **Inventory** | Items with sizes, weights, part numbers, price and part number per supplier, markup, stock on hand |
+| **Vehicles and assets** | Fuel and mpg, service intervals by miles or date, repairs, insurance, registration, inspection, property tax, warranties, pictures |
+| **Projects** | Group work orders and expenses to see what something really cost |
+| **Summary** | Income, spending, profit, sales tax and hours per month and year, with charts and CSV |
+| **Companies** | Several companies on one server, several servers in one app, and what each person may see or change |
+
+Time you record for someone else's company can be copied into your own as well. If you link their server to yours, one
+login on your own server shows both.
+
+## Install the server
+
+You need something that runs Docker. BookWatch is two containers in one file: the server and its PostgreSQL database.
+
+### TrueNAS (24.10 or newer)
+
+1. Make a dataset for it, for example `/mnt/tank/bookwatch`, with the folders `files`, `db` and `inbox` in it.
+2. Apps → Discover Apps → ⋮ → **Install via YAML**. Name it `bookwatch` and paste this, with your own password (twice the
+   same) and paths:
+
+   ```yaml
+   services:
+     bookwatch:
+       image: ghcr.io/timbuildit/bookwatch:latest
+       restart: unless-stopped
+       depends_on:
+         db: { condition: service_healthy }
+       ports: ["8080:8080"]
+       environment:
+         DB_PASSWORD: put-a-long-random-text-here
+         TZ: America/New_York
+       volumes:
+         - /mnt/tank/bookwatch/files:/data
+         - /mnt/tank/bookwatch/inbox:/inbox
+     db:
+       image: postgres:17-alpine
+       restart: unless-stopped
+       environment:
+         POSTGRES_DB: bookwatch
+         POSTGRES_USER: bookwatch
+         POSTGRES_PASSWORD: put-a-long-random-text-here
+       volumes: ["/mnt/tank/bookwatch/db:/var/lib/postgresql/data"]
+       healthcheck: { test: ["CMD-SHELL", "pg_isready -U bookwatch"], interval: 5s, retries: 20 }
+   ```
+
+3. Open the log of the `bookwatch` container. It shows a **setup code**.
+4. Open `http://<your server>:8080`, enter the code and make your login.
+
+To scan receipts from the network, share the `inbox` folder over SMB. BookWatch makes a folder in it for each company.
+
+### Any other computer with Docker
+
+```sh
+git clone https://github.com/TimBuildIt/bookwatch && cd bookwatch
+cp .env.example .env      # then set DB_PASSWORD in it
+docker compose up -d
+docker compose logs bookwatch    # shows the setup code
+```
+
+### Reaching it from outside
+
+Port 8080 speaks plain HTTP, which is fine at home. Don't open it to the internet like that. Use a VPN (such as
+WireGuard or Tailscale), or put a reverse proxy with HTTPS in front (Caddy, Nginx Proxy Manager, a Cloudflare tunnel).
+The app refuses to sign in to an address outside your home that isn't HTTPS.
+
+### Updating, backing up, restoring
+
+See [docs/BACKUP.md](docs/BACKUP.md). Snapshots alone are not a safe backup of a running database.
+
+## Install the app
+
+Open the newest `bookwatch-<version>.apk` from [Releases](https://github.com/TimBuildIt/bookwatch/releases) on a phone
+with Android 8 or newer. Start on the phone alone, or connect to a server: its address, user name and password, or an
+invite code. Updates install over the old version and keep your data.
+
+Coming from Timewatch: export its database there, then pick that file under Settings → Bring in Timewatch.
+
+## Development
+
+| Module | |
+|---|---|
+| `shared/` | Kotlin Multiplatform: the tables, money and time rules, access rules, local store, sync |
+| `server/` | Ktor server, PostgreSQL, receipt reading, web page |
+| `androidApp/` | Android app in Jetpack Compose |
+
+JDK 17, and the Android SDK (platform 35) for the app.
+
+```sh
+./gradlew :shared:jvmTest :server:test     # tests; these start a real PostgreSQL by themselves
+./gradlew :server:demo                     # a server with made-up data on http://localhost:8099
+./gradlew :androidApp:assembleDebug        # the app
+```
+
+[How it is built](docs/ARCHITECTURE.md) · [API](docs/API.md) · [Changes](CHANGELOG.md)
+
+## License
+
+[MIT](LICENSE)

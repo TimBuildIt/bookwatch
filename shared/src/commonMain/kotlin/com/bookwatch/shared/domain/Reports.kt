@@ -1,0 +1,117 @@
+package com.bookwatch.shared.domain
+
+import com.bookwatch.shared.money.roundDiv
+import com.bookwatch.shared.schema.DocType
+import com.bookwatch.shared.schema.Document
+import com.bookwatch.shared.schema.Project
+import com.bookwatch.shared.schema.Tables
+import com.bookwatch.shared.schema.Txn
+import com.bookwatch.shared.schema.TxnType
+import com.bookwatch.shared.store.Store
+
+/** One piece of income or spending, already split by category. Spending is positive; [income] says which it is. */
+data class Flow(val date: String, val income: Boolean, val cents: Long, val categoryId: String?, val category: String, val partyId: String?, val projectId: String?, val assetId: String?, val companyId: String)
+
+data class MoneySummary(val income: Long, val spending: Long, val salesTax: Long) { val profit get() = income - spending }
+
+data class ProjectCost(val invoiced: Long, val purchases: Long, val labor: Long, val hoursMillis: Long, val unbilled: Long) {
+    val cost get() = purchases + labor
+    val profit get() = invoiced - cost
+}
+
+/**
+ * Where the money came from and went. Counted on a cash basis, the way most small businesses file: income when it
+ * was received, spending when it was paid. Sales tax collected isn't income; it is kept apart as money owed to the state.
+ */
+class Reports(private val store: Store, private val time: TimeBook) {
+
+    fun flows(companies: List<String>, from: String, toExclusive: String): Pair<List<Flow>, Long> {
+        var tax = 0L
+        val names = store.of(Tables.category, companies).associate { it.id to it.name }
+        val docs = store.of(Tables.document, companies).associateBy { it.id }
+        val splits = store.of(Tables.txnSplit, companies).groupBy { it.txnId }
+        val billLines = store.of(Tables.line, companies, "document_id IN (SELECT id FROM document WHERE type = 'bill')").groupBy { it.documentId }
+        val out = ArrayList<Flow>()
+        store.of(Tables.txn, companies, "type != 'transfer' AND date >= ? AND date < ?", listOf(from, toExclusive), "date").forEach { t ->
+            val doc = docs[t.documentId]
+            val income = t.type == TxnType.INCOME
+            fun add(cents: Long, category: String?, project: String?, asset: String?, fallback: String = "No category") {
+                if (cents != 0L) out += Flow(t.date, income, cents, category, names[category] ?: fallback, t.partyId, project ?: t.projectId ?: doc?.projectId, asset ?: t.assetId, t.companyId)
+            }
+            val parts = splits[t.id].orEmpty()
+            when {
+                doc?.type == DocType.INVOICE -> {
+                    val part = taxShare(t, doc)
+                    tax += if (income) part else -part
+                    add(t.amountCents - part, t.categoryId, null, null, "Invoices")
+                }
+                parts.isNotEmpty() -> parts.forEach { add(it.amountCents, it.categoryId ?: t.categoryId, it.projectId, it.assetId) }
+                doc?.type == DocType.BILL && t.categoryId == null -> spread(t.amountCents, billLines[doc.id].orEmpty().map { Triple(it.categoryId, it.projectId, it.amountCents) }) { c, p, cents -> add(cents, c, p, null, "Purchase invoices") }
+                else -> add(t.amountCents, t.categoryId, null, null)
+            }
+        }
+        return out to tax
+    }
+
+    private fun taxShare(t: Txn, invoice: Document): Long = if (invoice.totalCents == 0L) 0 else roundDiv(t.amountCents * invoice.taxCents, invoice.totalCents)
+
+    /** Shares a payment over the lines it paid for, to the cent. */
+    private fun spread(amount: Long, lines: List<Triple<String?, String?, Long>>, add: (String?, String?, Long) -> Unit) {
+        val groups = lines.groupBy { it.first to it.second }.mapValues { (_, l) -> l.sumOf { it.third } }.filterValues { it > 0 }
+        val total = groups.values.sum()
+        if (total == 0L) return add(null, null, amount)
+        var left = amount
+        groups.entries.forEachIndexed { i, (k, v) ->
+            val share = if (i == groups.size - 1) left else roundDiv(amount * v, total)
+            left -= share
+            add(k.first, k.second, share)
+        }
+    }
+
+    fun summary(companies: List<String>, from: String, toExclusive: String): MoneySummary {
+        val (flows, tax) = flows(companies, from, toExclusive)
+        return summary(flows, tax)
+    }
+
+    fun summary(flows: List<Flow>, tax: Long) = MoneySummary(flows.filter { it.income }.sumOf { it.cents }, flows.filter { !it.income }.sumOf { it.cents }, tax)
+
+    /** Unpaid invoices (or purchase invoices) and what is still open on each. */
+    fun open(companies: List<String>, type: String): List<Pair<Document, Long>> {
+        val paid = store.of(Tables.txn, companies, "document_id IS NOT NULL").groupBy { it.documentId }
+        val normal = if (type == DocType.BILL) TxnType.EXPENSE else TxnType.INCOME
+        return store.of(Tables.document, companies, "type = ? AND status IN ('sent', 'partial', 'open')", listOf(type), "due_on")
+            .map { d -> d to d.totalCents - paid[d.id].orEmpty().sumOf { if (it.type == normal) it.amountCents else -it.amountCents } }
+    }
+
+    /**
+     * What a project brought in and cost, counted when it was billed rather than paid. Purchase invoices count by
+     * their lines, and paying one isn't counted again. Hours cost what the person is paid.
+     */
+    fun project(p: Project, billing: Billing, periods: com.bookwatch.shared.time.Periods): ProjectCost {
+        val c = listOf(p.companyId)
+        val orders = store.of(Tables.document, c, "type = 'work_order' AND project_id = ?", listOf(p.id))
+        val invoiced = store.of(Tables.document, c, "type = 'invoice' AND project_id = ? AND status NOT IN ('draft', 'cancelled')", listOf(p.id)).sumOf { it.totalCents - it.taxCents }
+        val bills = store.of(Tables.document, c, "type = 'bill' AND status != 'cancelled'").associateBy { it.id }
+        val billed = store.of(Tables.line, c, "document_id IN (SELECT id FROM document WHERE type = 'bill')")
+            .filter { l -> bills[l.documentId]?.let { (l.projectId ?: it.projectId) == p.id } == true }.sumOf { it.amountCents }
+        val mine = orders.map { it.id }.toSet()
+        val splits = store.of(Tables.txnSplit, c).groupBy { it.txnId }
+        val spent = store.of(Tables.txn, c, "type != 'transfer' AND document_id IS NULL").sumOf { t ->
+            val sign = if (t.type == TxnType.EXPENSE) 1 else -1
+            val whole = t.projectId == p.id || t.workOrderId in mine
+            val parts = splits[t.id].orEmpty()
+            sign * if (parts.isEmpty()) (if (whole) t.amountCents else 0) else parts.sumOf { s -> if (s.projectId == p.id || s.projectId == null && whole) s.amountCents else 0 }
+        }
+        val pay = store.of(Tables.member, c).associate { it.id to it.payCents }
+        val worked = time.worked(store.of(Tables.timeEntry, c, "project_id = ? AND end_at IS NOT NULL", listOf(p.id)))
+        val now = kotlinx.datetime.Clock.System.now()
+        var labor = 0L
+        var millis = 0L
+        worked.forEach { w ->
+            val d = w.worked(now)
+            millis += d.inWholeMilliseconds
+            labor += roundDiv(d.inWholeSeconds * (pay[w.memberId] ?: 0), 3600)
+        }
+        return ProjectCost(invoiced, billed + spent, labor, millis, orders.filter { it.status != "cancelled" && it.status != "invoiced" }.sumOf { billing.unbilledValue(it, periods) })
+    }
+}

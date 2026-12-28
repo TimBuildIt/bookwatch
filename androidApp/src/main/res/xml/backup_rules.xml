@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. Logins stay on this phone; files come back from the server. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="device.xml" />
+    <exclude domain="file" path="files/" />
+</full-backup-content>

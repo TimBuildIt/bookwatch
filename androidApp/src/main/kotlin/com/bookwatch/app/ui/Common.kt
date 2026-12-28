@@ -1,0 +1,158 @@
+package com.bookwatch.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.bookwatch.app.Core
+import com.bookwatch.app.ui.kit.LocalCore
+import com.bookwatch.app.ui.kit.Note
+import com.bookwatch.app.ui.kit.PickerOption
+import com.bookwatch.shared.access.Area
+import com.bookwatch.shared.money.formatMoney
+import com.bookwatch.shared.schema.Asset
+import com.bookwatch.shared.schema.Company
+import com.bookwatch.shared.schema.DocType
+import com.bookwatch.shared.schema.Document
+import com.bookwatch.shared.schema.Entity
+import com.bookwatch.shared.schema.Item
+import com.bookwatch.shared.schema.Party
+import com.bookwatch.shared.schema.TableDef
+import com.bookwatch.shared.schema.Tables
+import com.bookwatch.shared.store.Store
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+
+/** The companies on this phone, for names and currencies. */
+class Companies(val list: List<Company>) {
+    private val byId = list.associateBy { it.id }
+    val several get() = list.size > 1
+    val ids get() = list.map { it.id }
+    fun name(id: String) = byId[id]?.name?.ifBlank { null } ?: "Company"
+    fun cash(id: String, cents: Long) = formatMoney(cents, byId[id]?.currency ?: "$")
+    fun sign(id: String) = byId[id]?.currency ?: "$"
+    /** For sums over companies. */
+    fun cash(cents: Long) = formatMoney(cents, list.map { it.currency }.distinct().singleOrNull() ?: "$")
+    /** [text] with the company's name after it, when there is more than one. */
+    fun with(id: String, vararg text: String?) = (text.toList() + if (several) name(id) else null).filter { !it.isNullOrBlank() }.joinToString(" · ")
+}
+val LocalCompanies = staticCompositionLocalOf { Companies(emptyList()) }
+
+/** Read once: for something being edited, which shouldn't change under the person's hands. */
+@Composable
+fun <R> once(key: Any?, query: (Core) -> R): R? {
+    val core = LocalCore.current
+    return produceState<R?>(null, key) { value = withContext(Dispatchers.IO) { runCatching { query(core) }.onFailure { core.say(Core.friendly(it)) }.getOrNull() } }.value
+}
+
+fun day(iso: String?): String = iso?.let { runCatching { Fmt.date(LocalDate.parse(it)) }.getOrNull() }.orEmpty()
+val zone: TimeZone get() = TimeZone.currentSystemDefault()
+fun local(ms: Long) = Instant.fromEpochMilliseconds(ms).toLocalDateTime(zone)
+fun clock(ms: Long) = Fmt.time(local(ms).time)
+fun title(d: Document?) = d?.let { "${it.number} ${it.title}".trim() }
+
+/** What the pickers of a form offer: this company's own things, without archived ones. */
+class Choices(private val store: Store, val company: String) {
+    private fun <E : Entity> live(t: TableDef<E>) = store.of(t, listOf(company)).filter { it.values["archived"] != true }
+    var parties: List<Party> = live(Tables.party).sortedBy { it.name.lowercase() }
+    val customers get() = parties.filter { it.isCustomer }.map { PickerOption(it.id, it.name) }
+    val suppliers get() = parties.filter { it.isSupplier }.map { PickerOption(it.id, it.name) }
+    val anyone get() = parties.map { PickerOption(it.id, it.name) }
+    val orders: List<Document> = store.of(Tables.document, listOf(company), "type = '${DocType.WORK_ORDER}' AND status NOT IN ('invoiced', 'cancelled', 'done')", order = "number DESC")
+    val orderOptions = orders.map { o -> PickerOption(o.id, listOfNotNull(title(o), store.get(Tables.party, o.partyId)?.name).joinToString(" · ")) }
+    var projects = named(Tables.project)
+    val accounts = named(Tables.moneyAccount)
+    var categories = live(Tables.category).sortedBy { it.name.lowercase() }
+    val assets: List<Asset> = live(Tables.asset).sortedBy { it.name.lowercase() }
+    val assetOptions = assets.map { PickerOption(it.id, it.name) }
+    val items: List<Item> = live(Tables.item).sortedBy { it.name.lowercase() }
+    val itemOptions = items.map { PickerOption(it.id, listOf(it.name, it.size, it.partNumber).filter(String::isNotBlank).joinToString(" · ")) }
+    val rates = named(Tables.rate)
+    val taxes = named(Tables.taxRate)
+    val members = store.of(Tables.member, listOf(company), "active = 1").map { PickerOption(it.id, it.name) }
+    val own: Company? = store.get(Tables.company, company)
+    fun categoryOptions(income: Boolean) = categories.filter { it.income == income }.map { PickerOption(it.id, it.name) }
+
+    private fun <E : Entity> named(t: TableDef<E>) = live(t).map { PickerOption(it.id, it.values["name"] as? String ?: "") }.sortedBy { it.label.lowercase() }
+
+    /** The name of something that is archived or deleted by now, so it still shows where it was used. */
+    fun was(t: TableDef<*>, id: String?): String? = store.get(t, id)?.let { (it.values["name"] ?: it.values["number"]) as? String }
+
+    // Adding from inside a picker, by name alone; the rest can be filled in later.
+    fun addParty(name: String, customer: Boolean): String = Tables.party.new(company) { this.name = name.trim(); isCustomer = customer; isSupplier = !customer }.let { store.save(it); parties = parties + it; it.id }
+    fun addProject(name: String, party: String?): String = Tables.project.new(company) { this.name = name.trim(); partyId = party }.let { store.save(it); projects = projects + PickerOption(it.id, it.name); it.id }
+    fun addCategory(name: String, income: Boolean): String = Tables.category.new(company) { this.name = name.trim(); this.income = income }.let { store.save(it); categories = categories + it; it.id }
+}
+
+@Composable
+fun rememberChoices(company: String): Choices? = once(company) { Choices(it.store, company) }
+
+@Composable
+fun mayAdd(company: String, area: Area) = LocalCore.current.let { core -> once(company to area) { core.can(company, area) } == true }
+
+/** Solid colors for states, the same meaning everywhere: red needs something, yellow waits, green is done. */
+fun statusColor(status: String): Color = when (status) {
+    "open", "sent", "ordered" -> Color(0xFF1E88E5)
+    "in_progress", "partial", "review" -> Color(0xFFFB8C00)
+    "done" -> Color(0xFFE53935)
+    "invoiced" -> Color(0xFFFDD835)
+    "paid", "accepted", "received", "active" -> Color(0xFF43A047)
+    else -> Color(0xFF9E9E9E)
+}
+
+class Tile(val value: String, val label: String, val warn: Boolean = false)
+
+@Composable
+fun Tiles(vararg tiles: Tile?, modifier: Modifier = Modifier) = FlowRow(modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+    val small = tiles.any { it != null && it.value.length > 9 }
+    tiles.filterNotNull().forEach { t ->
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.weight(1f).fillMaxRowHeight().widthIn(min = 104.dp)) {
+            Column(Modifier.padding(10.dp)) { Text(t.value, style = if (small) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, color = if (t.warn) MaterialTheme.colorScheme.error else Color.Unspecified); Note(t.label) }
+        }
+    }
+}
+
+/** Tabs across the top; swiping sideways moves between them too. */
+@Composable
+fun TabbedPages(titles: List<String>, start: Int = 0, modifier: Modifier = Modifier, page: @Composable (Int) -> Unit) {
+    val pager = rememberPagerState(start.coerceIn(0, titles.lastIndex)) { titles.size }
+    val scope = rememberCoroutineScope()
+    Column(modifier.fillMaxSize()) {
+        if (titles.size > 1) PrimaryScrollableTabRow(pager.currentPage, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer), edgePadding = 0.dp, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+            titles.forEachIndexed { i, t -> Tab(pager.currentPage == i, { scope.launch { pager.animateScrollToPage(i) } }, text = { Text(t) }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        HorizontalPager(pager, Modifier.weight(1f)) { Box(Modifier.fillMaxSize()) { page(it) } }
+    }
+}
+
+@Composable
+fun Line2(left: String, right: String, bold: Boolean = false) = Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+    Text(left, Modifier.weight(1f), fontWeight = if (bold) FontWeight.Bold else null); Text(right, fontWeight = if (bold) FontWeight.Bold else null)
+}

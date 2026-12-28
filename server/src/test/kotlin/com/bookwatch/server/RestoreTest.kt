@@ -1,0 +1,69 @@
+package com.bookwatch.server
+
+import com.bookwatch.shared.access.Role
+import com.bookwatch.shared.schema.Tables
+import com.bookwatch.shared.sync.LoginRequest
+import com.bookwatch.shared.sync.Api
+import com.bookwatch.shared.sync.Session
+import com.bookwatch.shared.sync.addFile
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+
+/** The server is put back to a backup that lacks the latest changes. */
+class RestoreTest : Bench() {
+    @Test fun theBackupIsBehindThePhones() = restored(0)
+
+    /** By the time the phones come back, the restored server has counted past the number they had got to. */
+    @Test fun theRestoredServerHasMovedOn() = restored(40)
+
+    private fun restored(since: Int) {
+        val now = System.currentTimeMillis()
+        val shop = Shop()
+        val a = shop.owner
+        val b = shop.ownerPhone()
+        val (worker, _) = shop.hire("Wes", Role.TimeOnly.access)
+        val old = Tables.party.new(shop.company) { name = "Before"; isCustomer = true }
+        val gone = Tables.party.new(shop.company) { name = "Deleted later" }
+        a.store.save(old, gone); a.sync(shop.company); b.sync(shop.company)
+
+        val backup = shop.server.first.backup()
+        a.store.save(a.store.get(Tables.party, old.id)!!.apply { name = "After" })
+        a.store.delete(gone)
+        val new = Tables.party.new(shop.company) { name = "New" }
+        val picture = Tables.attachment.new(shop.company) { ownerTable = "party"; ownerId = new.id; name = "a.jpg"; mime = "image/jpeg"; sha256 = Auth.sha("abc"); size = 3 }
+        a.store.save(new, picture)
+        runBlocking { a.store.addFile(a, shop.company, picture.id, "abc".encodeToByteArray()) }
+        a.sync(shop.company); b.sync(shop.company)
+        val me = worker.store.list(Tables.member).first { it.name == "Wes" }
+        val hours = Tables.timeEntry.new(shop.company) { memberId = me.id; startAt = now - 3_600_000; endAt = now }
+        worker.store.save(hours); worker.sync(shop.company)
+        // Not sent yet when the server goes away.
+        b.store.save(b.store.get(Tables.party, new.id)!!.apply { phone = "555" })
+
+        val (_, url) = start(backup = backup)
+        listOf(a, b, worker).forEach { it.moveTo(url) }
+        val c = Phone(url)
+        c.signIn(runBlocking { Api(http, url, "").post("/login", LoginRequest.serializer(), LoginRequest("owner", "correct horse", c.device), Session.serializer()) })
+        c.sync(shop.company)
+        assertEquals("Before", c.store.get(Tables.party, old.id)!!.name)
+        val meanwhile = (1..since).map { n -> Tables.party.new(shop.company) { name = "Meanwhile $n" }.also { c.store.save(it) } }
+        c.sync(shop.company)
+
+        listOf(worker, b, a, c, worker, b, a).forEach { it.sync(shop.company) }
+        listOf(a, b, c).forEach { p ->
+            assertEquals("After", p.store.get(Tables.party, old.id)!!.name)
+            assertEquals("New" to "555", p.store.get(Tables.party, new.id)!!.let { it.name to it.phone })
+            assertEquals(false, p.store.get(Tables.party, gone.id)!!.deletedAt == null)
+            assertEquals(now, p.store.get(Tables.timeEntry, hours.id)!!.endAt)
+            assertEquals(since, meanwhile.count { p.store.get(Tables.party, it.id) != null })
+            assertContentEquals("abc".encodeToByteArray(), runBlocking { p.sync.open(shop.company, picture.id) })
+        }
+        listOf(a, b, c, worker).forEach { p ->
+            assertEquals(0, p.store.dirtyCount(shop.company))
+            assertEquals(0, p.store.refused(shop.company).size)
+        }
+        assertEquals(0, a.store.list(Tables.conflict).size)
+    }
+}

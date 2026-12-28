@@ -1,0 +1,9 @@
+*
+!gradlew
+!build.gradle.kts
+!settings.gradle.kts
+!gradle.properties
+!gradle
+!shared
+!server
+**/build

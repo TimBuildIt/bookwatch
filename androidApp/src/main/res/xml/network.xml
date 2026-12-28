@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android can't allow plain http for home networks only, so it is allowed here and Accounts.checkAddress refuses it for anything on the internet. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <!-- Servers at home often use a certificate the owner made and installed on the phone. -->
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

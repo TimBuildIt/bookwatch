@@ -1,0 +1,66 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: sh gradlew :shared:jvmTest :server:test
+        env: { BOOKWATCH_SERVER_ONLY: 1 }
+
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: sh gradlew :androidApp:assembleDebug
+
+  container:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ghcr.io/timbuildit/bookwatch:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start it the way people do, and use it
+        run: sh docs/smoke-test.sh
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - if: github.event_name != 'pull_request'
+        run: |
+          docker push ghcr.io/timbuildit/bookwatch:latest
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            docker tag ghcr.io/timbuildit/bookwatch:latest "ghcr.io/timbuildit/bookwatch:${GITHUB_REF_NAME#v}"
+            docker push "ghcr.io/timbuildit/bookwatch:${GITHUB_REF_NAME#v}"
+          fi
