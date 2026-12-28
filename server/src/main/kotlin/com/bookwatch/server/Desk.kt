@@ -184,7 +184,9 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
         val old = store.get(t, id)
         val e = if (old == null) t.new(company, id) else t.copy(old)
         check(e.companyId == company) { "A record can't move to another company." }
-        e.values.putAll(fromJson(t, json) - setOf("created_at", "updated_at", "deleted_at"))
+        // What the page had when it was opened comes along as _was; only what was changed on it counts.
+        val was = if (old == null) null else json["_was"] as? JsonObject
+        e.values.putAll(fromJson(t, JsonObject(json.filter { (k, v) -> k != "_was" && (was == null || was[k] != v) })) - setOf("created_at", "updated_at", "deleted_at"))
         return e
     }
 

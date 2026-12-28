@@ -37,19 +37,26 @@ export function device() {
 }
 export function setToken(t) { S.token = t; if (t) localStorage.setItem('token', t); else localStorage.removeItem('token'); }
 
+// Rows as they came in. A changed one goes back with what it was, so that the server only takes over what was changed here.
+const came = new Map();
+const rowKey = (r) => (r.id && r.updated_at ? r.id + r.updated_at : null);
+const walk = (v, f) => (Array.isArray(v) ? v.map((x) => walk(x, f)) : v && typeof v === 'object' ? f(Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, f)]))) : v);
+const remember = (data) => { if (came.size > 20000) came.clear(); walk(data, (r) => { const k = rowKey(r); if (k) came.set(k, r); return r; }); return data; };
+const withWas = (body) => walk(body, (r) => { const w = came.get(rowKey(r)); return w ? { ...r, _was: w } : r; });
+
 export async function call(method, path, body, raw) {
   let r;
   try {
     r = await fetch(API + path, {
       method,
       headers: { ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}), 'X-Zone': Intl.DateTimeFormat().resolvedOptions().timeZone },
-      body: raw || (body === undefined ? undefined : JSON.stringify(body)),
+      body: raw || (body === undefined ? undefined : JSON.stringify(withWas(body))),
     });
   } catch (e) { throw new Error("The server can't be reached. What you typed is still here; try again."); }
   if (r.status === 401 && S.token) { setToken(null); location.reload(); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || `The server answered ${r.status}.`);
-  return data;
+  return remember(data);
 }
 
 // ---- The desk: every page's data. Lists are kept until something changes.

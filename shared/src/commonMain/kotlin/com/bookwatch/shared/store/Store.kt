@@ -124,7 +124,7 @@ class Store(private val driver: SqlDriver, private val now: () -> Long = { Clock
     private fun select(t: TableDef<*>) = "SELECT " + (TableDef.SYSTEM + t.columns).joinToString(", ") { "\"${it.name}\"" }
     private fun types(t: TableDef<*>) = (TableDef.SYSTEM + t.columns).map { it.type }
     private fun <E : Entity> read(t: TableDef<E>, row: List<Any?>): E =
-        t.of((TableDef.SYSTEM + t.columns).mapIndexed { i, c -> c.name to row[i] }.toMap())
+        t.of((TableDef.SYSTEM + t.columns).mapIndexed { i, c -> c.name to row[i] }.toMap()).also { it.loaded = HashMap(it.values) }
 
     /** Rows that aren't deleted. [where] is SQL with ? for [args]. */
     fun <E : Entity> list(t: TableDef<E>, where: String = "1=1", args: List<Any?> = emptyList(), order: String = "created_at"): List<E> =
@@ -138,6 +138,10 @@ class Store(private val driver: SqlDriver, private val now: () -> Long = { Clock
     fun <E : Entity> get(t: TableDef<E>, id: String?): E? =
         if (id == null) null else rows("${select(t)} FROM \"${t.name}\" WHERE id = ?", listOf(id), types(t)).firstOrNull()?.let { read(t, it) }
 
+    /**
+     * Saves new rows, and what was changed in others since they were read. Anything that changed behind an open page
+     * meanwhile, by a sync or by making an invoice from it, stays, and [entities] get to know about it.
+     */
     fun save(vararg entities: Entity) = tx {
         entities.forEach { e ->
             val t = e.table
@@ -150,7 +154,9 @@ class Store(private val driver: SqlDriver, private val now: () -> Long = { Clock
                 insert(e, version = 0, dirty = "*", mutation = newId())
             } else {
                 e.values["created_at"] = old.createdAt
-                val diff = (t.columns.map { it.name } + "deleted_at").filter { e.values[it] != old.values[it] }
+                val columns = t.columns.map { it.name } + "deleted_at"
+                e.loaded?.let { was -> columns.filter { e.values[it] == was[it] }.forEach { e.values[it] = old.values[it]; was[it] = old.values[it] } }
+                val diff = columns.filter { e.values[it] != old.values[it] }
                 if (diff.isNotEmpty()) {
                     val before = rows("SELECT _dirty FROM \"${t.name}\" WHERE id = ?", listOf(e.id), listOf(ColType.Text)).first()[0] as String
                     val dirty = if (before == "*") "*" else (before.split(',').filter { it.isNotEmpty() } + diff).distinct().joinToString(",")

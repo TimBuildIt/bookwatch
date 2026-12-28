@@ -19,6 +19,9 @@ class Column(val name: String, val type: ColType, val nullable: Boolean, val def
 abstract class Entity(val table: TableDef<*>) {
     val values: MutableMap<String, Any?> = HashMap()
 
+    /** What the row was when it was read. Saving only writes what is different from this, see Store.save. Null for a new row. */
+    internal var loaded: MutableMap<String, Any?>? = null
+
     var id: String
         get() = values["id"] as String
         set(v) { values["id"] = v }
@@ -91,7 +94,7 @@ class TableDef<E : Entity>(val name: String, private val make: (TableDef<E>) -> 
     fun of(values: Map<String, Any?>): E = make(this).also { it.values.putAll(values) }
 
     @Suppress("UNCHECKED_CAST")
-    fun copy(e: Entity): E = of(e.values)
+    fun copy(e: Entity): E = of(e.values).also { it.loaded = e.loaded?.toMutableMap() }
 
     companion object {
         /** Columns every table has. Times are UTC milliseconds; a set deleted_at marks a deleted row. */

@@ -159,16 +159,18 @@ private fun DocEditor(d: Document, first: List<Line>, fresh: Boolean) {
     val kind = DocKind.of(d.type); val c = d.companyId
     val k = rememberChoices(c); val rules = once(c) { it.store.link(c)?.accessRules() }
     val lines = remember { mutableStateListOf<Line>().apply { addAll(first) } }
-    class Extra(val payments: List<Txn>, val paid: Long, val time: List<Triple<TimeEntry, String, Long>>, val purchases: List<Txn>, val taken: Boolean, val unbilled: Long)
+    class Extra(val payments: List<Txn>, val paid: Long, val time: List<Triple<TimeEntry, String, Long>>, val purchases: List<Txn>, val taken: Boolean, val unbilled: Long, val status: String?)
     val more by load("txn", "time_entry", "time_pause", "document", "line", key = d.id) { core ->
         val time = core.store.list(Tables.timeEntry, "work_order_id = ?", listOf(d.id), "start_at DESC")
         val worked = core.time.worked(time).associateBy { it.id }; val now = kotlinx.datetime.Clock.System.now()
         Extra(
             core.documents.payments(d.id), core.documents.paidCents(d), time.map { Triple(it, core.store.get(Tables.member, it.memberId)?.name.orEmpty(), worked.getValue(it.id).worked(now).inWholeMilliseconds) },
-            if (d.type == DocType.WORK_ORDER) core.store.list(Tables.txn, "work_order_id = ?", listOf(d.id), "date DESC") else emptyList(), core.documents.numberTaken(d), if (d.type == DocType.WORK_ORDER && !fresh) core.billing.unbilledValue(d, core.periods) else 0,
+            if (d.type == DocType.WORK_ORDER) core.store.list(Tables.txn, "work_order_id = ?", listOf(d.id), "date DESC") else emptyList(), core.documents.numberTaken(d), if (d.type == DocType.WORK_ORDER && !fresh) core.billing.unbilledValue(d, core.periods) else 0, core.store.get(Tables.document, d.id)?.status,
         )
     }
     if (k == null || rules == null) return Loading()
+    // Receiving, invoicing or paying it changes its status behind this page.
+    if (!fresh && form.changes == 0) more?.status?.let { d.status = it }
     val edit = rules.edit(areaOf(d.type)); val prices = rules.view(if (kind.sales) Area.Sales else Area.Purchasing)
     form.changes
     var menu by remember { mutableStateOf(false) }

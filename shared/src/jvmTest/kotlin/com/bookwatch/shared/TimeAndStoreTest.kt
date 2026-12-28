@@ -87,6 +87,23 @@ class TimeAndStoreTest {
     }
 
     @Test
+    fun anOpenPageDoesNotPutBackWhatChangedBehindIt(): Unit = with(w) {
+        val p = Tables.party.new(company) { name = "Acme"; phone = "1" }.also { store.save(it) }
+        val page = store.get(Tables.party, p.id)!!
+        store.save(store.get(Tables.party, p.id)!!.apply { phone = "2"; email = "new" })
+        page.name = "Acme Inc"
+        store.save(page)
+        assertEquals(listOf("Acme Inc", "2", "new"), store.get(Tables.party, p.id)!!.let { listOf(it.name, it.phone, it.email) })
+        assertEquals("2", page.phone)
+        // A save that was rolled back can be repeated.
+        page.name = "Third"
+        runCatching { store.tx { store.save(page); error("no") } }
+        assertEquals("Acme Inc", store.get(Tables.party, p.id)!!.name)
+        store.save(page)
+        assertEquals("Third", store.get(Tables.party, p.id)!!.name)
+    }
+
+    @Test
     fun moneyIsExact() {
         assertEquals(123_450, parseMoney("$1,234.50"))
         assertEquals(-500, parseMoney("-5"))
