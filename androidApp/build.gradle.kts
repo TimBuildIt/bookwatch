@@ -21,8 +21,8 @@ android {
         applicationId = "com.bookwatch.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         // The text recognition library is large; phones are all ARM, and x86_64 is for the emulator.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }

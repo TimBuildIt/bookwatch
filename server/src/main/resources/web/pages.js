@@ -50,7 +50,7 @@ async function choices(companyId) {
 }
 const PARTY = [
   { k: 'name', label: 'Name', need: true, wide: true }, { k: 'contact', label: 'Contact person' }, { k: 'phone', label: 'Phone', type: 'tel' }, { k: 'email', label: 'Email', type: 'email' }, { k: 'website', label: 'Website' },
-  { k: 'address', label: 'Address', type: 'area', wide: true }, { k: 'is_customer', label: 'Customer', type: 'bool' }, { k: 'is_supplier', label: 'Supplier', type: 'bool' }, { k: 'tax_exempt', label: 'Pays no sales tax', type: 'bool' },
+  { k: 'address', label: 'Address', type: 'area', wide: true }, { k: 'is_customer', label: 'Customer', type: 'bool' }, { k: 'is_supplier', label: 'Supplier', type: 'bool' }, { k: 'tax_exempt', label: 'Pays no sales tax', type: 'bool' }, { k: 'tax_rate_id', label: 'Sales tax', type: 'pick', none: 'The company’s usual', table: 'tax_rate' },
   { k: 'due_days', label: 'Days to pay (empty: as usual)', type: 'whole', empty: null }, { k: 'account_number', label: 'Our account number there' }, { k: 'notes', label: 'Notes', type: 'area', wide: true }, { k: 'archived', label: 'Archived', type: 'bool' },
 ];
 const CATEGORY = [{ k: 'name', label: 'Name', need: true }, { k: 'income', label: 'Income (otherwise spending)', type: 'bool' }, { k: 'tax_line', label: 'Line on the tax return' }, { k: 'archived', label: 'Archived', type: 'bool' }];
@@ -211,7 +211,9 @@ async function lineTable(d, lines, k, onchange, edit, timeLines = {}) {
   const body = el('tbody'), foot = el('div.tiles', { style: 'margin:12px 0 0' });
   const dated = lines.some((l) => l.date);
   const sums = () => { const t = totals(lines, d.tax_percent || 0, d.discount_cents || 0); foot.replaceChildren(...(prices ? [tile(cash(d, t.subtotal), 'Subtotal'), t.discount ? tile('−' + cash(d, t.discount), 'Discount') : null, tile(cash(d, t.tax), d.tax_percent ? `Tax ${decimal(d.tax_percent, 3)}%` : 'Tax'), tile(cash(d, t.total), 'Total')].filter(Boolean) : [])); onchange(t); };
-  const add = (l) => { lines.push({ id: uuid(), company_id: d.company_id, kind: 'other', qty: 1000, unit: '', unit_price: 0, unit_cost: 0, markup_percent: 0, taxable: d.tax_rate_id && !buying ? 1 : 0, description: '', ...l }); draw(); };
+  // What the picked tax applies to decides whether a new line is taxed.
+  const rule = (kind) => { const t = k.taxes.find((x) => x.id === d.tax_rate_id); return t && (kind === 'labor' ? t.tax_labor : t.tax_materials) ? 1 : 0; };
+  const add = (l) => { lines.push({ id: uuid(), company_id: d.company_id, kind: 'other', qty: 1000, unit: '', unit_price: 0, unit_cost: 0, markup_percent: 0, taxable: rule(l.kind), description: '', ...l }); draw(); };
   const draw = () => {
     body.replaceChildren(...lines.map((l, i) => {
       const total = el('td.num', { textContent: prices ? cash(d, amount(l)) : '' });
@@ -227,9 +229,9 @@ async function lineTable(d, lines, k, onchange, edit, timeLines = {}) {
   const item = el('select', { 'aria-label': 'Add an item', style: 'width:auto', onchange: () => {
     const i = k.items.find((x) => x.id === item.value); item.value = ''; if (!i) return;
     const sell = i.markup_percent ? i.cost_price : i.sell_price;
-    add({ kind: 'item', item_id: i.id, description: [i.name, i.size].filter(Boolean).join(', '), unit: i.unit, unit_price: buying ? i.cost_price : sell, markup_percent: buying ? 0 : i.markup_percent, unit_cost: i.cost_price, taxable: buying ? 0 : i.taxable && d.tax_rate_id ? 1 : 0 });
+    add({ kind: 'item', item_id: i.id, description: [i.name, i.size].filter(Boolean).join(', '), unit: i.unit, unit_price: buying ? i.cost_price : sell, markup_percent: buying ? 0 : i.markup_percent, unit_cost: i.cost_price, taxable: i.taxable ? rule('item') : 0 });
   } }, el('option', { value: '', textContent: '+ Item from inventory' }), k.items.map((i) => el('option', { value: i.id, textContent: [i.name, i.size, i.part_number].filter(Boolean).join(' · ') })));
-  return { box: card('Lines', el('div.scroll', {}, el('table', {}, el('thead', {}, el('tr', {}, [...(dated ? ['Date'] : []), 'Description', 'Quantity', 'Unit', ...(prices ? ['Price each', ...(buying ? [] : ['Markup %']), 'Taxed', 'Amount'] : []), ...(edit ? [''] : [])].map((h) => el('th', { textContent: h })))), body)), edit ? el('div.tools', { style: 'margin-top:10px' }, btn('', '+ Line', () => add({})), k.items.length ? item : null) : null, foot), sums };
+  return { box: card('Lines', el('div.scroll', {}, el('table', {}, el('thead', {}, el('tr', {}, [...(dated ? ['Date'] : []), 'Description', 'Quantity', 'Unit', ...(prices ? ['Price each', ...(buying ? [] : ['Markup %']), 'Taxed', 'Amount'] : []), ...(edit ? [''] : [])].map((h) => el('th', { textContent: h })))), body)), edit ? el('div.tools', { style: 'margin-top:10px' }, btn('', '+ Line', () => add({})), buying ? null : btn('', '+ Labor', () => add({ kind: 'labor', description: 'Labor', unit: 'hr' })), k.items.length ? item : null) : null, foot), sums, draw };
 }
 const docFields = (d, k) => {
   const buying = BUYING.includes(d.type), s = Object.entries(DOC[d.type].status).filter(([v]) => !(d.type === 'invoice' || d.type === 'bill') || !['partial', 'paid'].includes(v) || v === d.status);
@@ -241,9 +243,14 @@ const docFields = (d, k) => {
     { k: 'description', label: d.type === 'work_order' ? 'What has to be done' : 'Description', type: 'area', wide: true }, { k: 'notes', label: buying || d.type === 'work_order' ? 'Notes' : 'Notes for ourselves', type: 'area', wide: true }, d.type === 'quote' || d.type === 'invoice' ? { k: 'terms', label: 'Printed at the bottom', type: 'area', wide: true } : null,
   ];
 };
-/** Applies a picked tax rate or customer the way the server will. */
-async function follow(d, k, key) {
-  if (key === 'tax_rate_id' || key === 'party_id') { const p = (await names('party'))[d.party_id], t = k.taxes.find((x) => x.id === d.tax_rate_id); d.tax_percent = p?.tax_exempt || !t ? 0 : t.percent; }
+/** Another tax or customer was picked: the server says what that does to the tax and to each line. Tells whether anything changed. */
+async function follow(d, lines, key) {
+  if (key !== 'tax_rate_id' && key !== 'party_id') return false;
+  const r = await desk('retax', { document: d, lines, usual: key === 'party_id' && !BUYING.includes(d.type) });
+  d.tax_rate_id = r.tax_rate_id; d.tax_percent = r.tax_percent;
+  if (key === 'party_id') d.due_on = r.due_on;
+  lines.forEach((l) => { l.taxable = r.taxable[l.id]; });
+  return true;
 }
 pages.doc = async (id) => {
   const fresh = id === 'new';
@@ -252,7 +259,8 @@ pages.doc = async (id) => {
   const k = await choices(c), edit = can(t.area, 'edit', c), parties = await names('party'), people = await names('member');
   const save = async () => { const r = await change('saveDocument', { document: d, lines }); unsaved = false; draft = null; say('Saved.', true); go('#/doc/' + r.id); };
   const lt = await lineTable(d, lines, k, () => {}, edit);
-  const form = fields(docFields(d, k), d, async (key) => { unsaved = true; await follow(d, k, key); lt.sums(); });
+  const form = el('div'), fill = () => form.replaceChildren(fields(docFields(d, k), d, async (key) => { unsaved = true; try { if (await follow(d, lines, key)) { fill(); lt.draw(); } else lt.sums(); } catch (e) { say(e.message); } }));
+  fill();
   if (!edit) form.querySelectorAll('input,select,textarea,button').forEach((x) => { x.disabled = true; });
   const convert = (type) => async () => {
     if (unsaved) throw new Error('Save your changes first.');
@@ -331,7 +339,7 @@ pages.invoice = async (_, q) => {
     unsaved = lines.length > 0;
     const lt = await lineTable(d, lines, k, () => {}, true, data.timeLines);
     const f = docFields(d, k).filter((x) => x && !['party_id', 'status'].includes(x.k));
-    box.replaceChildren(lt.box, card('Invoice', fields(f, d, async (key) => { await follow(d, k, key); lt.sums(); }), pick.orders.size ? field({ k: 'on', label: 'Close work orders that have nothing left to invoice', type: 'bool' }, close) : null));
+    box.replaceChildren(lt.box, card('Invoice', fields(f, d, async (key) => { try { if (await follow(d, lines, key)) lt.draw(); else lt.sums(); } catch (e) { say(e.message); } }), pick.orders.size ? field({ k: 'on', label: 'Close work orders that have nothing left to invoice', type: 'bool' }, close) : null));
   };
   // Time of picked work orders comes along even when single entries were picked as well.
   const withOrders = async (ids) => (pick.orders.size ? [...new Set([...ids, ...(await rows('time_entry', null, true)).filter((e) => pick.orders.has(e.work_order_id) && !e.invoice_id && e.billable && e.end_at).map((e) => e.id)])] : ids);
@@ -520,16 +528,38 @@ pages.settings = async () => {
   }
   if (c && can('sales', 'view', c)) for (const [t, title, list, show] of [
     ['rate', 'Hourly rates', [{ k: 'name', label: 'Name', need: true }, { k: 'hourly_cents', label: 'Per hour', type: 'money' }, { k: 'overtime_daily_minutes', label: 'Overtime after … minutes a day', type: 'whole', empty: null }, { k: 'overtime_weekly_minutes', label: 'Overtime after … minutes a week', type: 'whole', empty: null }, { k: 'overtime_percent', label: 'Overtime pays … % of the rate', type: 'whole' }], (r) => `${money(r.hourly_cents)}/h`],
-    ['tax_rate', 'Sales taxes', [{ k: 'name', label: 'Name', need: true }, { k: 'percent', label: 'Percent', type: 'percent' }], (r) => decimal(r.percent, 3) + '%']]) {
+    ['tax_rate', 'Sales taxes', [{ k: 'name', label: 'Name, for example the state', need: true }, { k: 'percent', label: 'Percent', type: 'percent' }, { k: 'tax_materials', label: 'Applies to materials', type: 'bool' }, { k: 'tax_labor', label: 'Applies to labor', type: 'bool' }, { k: 'tax_purchases', label: 'Applies to purchases charged on', type: 'bool' }, { k: 'tax_mileage', label: 'Applies to mileage', type: 'bool' }], (r) => `${decimal(r.percent, 3)}% on ${[r.tax_materials && 'materials', r.tax_labor && 'labor', r.tax_purchases && 'purchases', r.tax_mileage && 'mileage'].filter(Boolean).join(', ') || 'nothing'}`]]) {
     const open = async (r) => { if (await editRow(t, title.replace(/s$/, '').replace(/xe$/, 'x'), list, r)) render(); };
-    out.push(card(title, el('table', {}, (await rows(t, null, true)).filter((r) => r.company_id === c).map((r) => el('tr.open', { onclick: () => open(r) }, el('td', { textContent: r.name }), el('td.num', { textContent: show(r) })))), btn('plain', '+ Add', () => open({ company_id: c, overtime_percent: 150 }))));
+    out.push(card(title, el('table', {}, (await rows(t, null, true)).filter((r) => r.company_id === c).map((r) => el('tr.open', { onclick: () => open(r) }, el('td', { textContent: r.name }), el('td.num', { textContent: show(r) })))), btn('plain', '+ Add', () => open(t === 'rate' ? { company_id: c, overtime_percent: 150 } : { company_id: c, tax_materials: 1 }))));
+  }
+  if (c && can('admin', 'edit', c)) {
+    const closed = new Set(((await names('company'))[c].closed_years || '').split(',').filter(Boolean).map(Number)), now = new Date().getFullYear();
+    const years = [...new Set([...Array.from({ length: 7 }, (_, i) => now - 1 - i), ...closed])].sort((a, b) => b - a);
+    out.push(card('Closed years', el('p.dim', { textContent: 'Nobody can change the invoices, money, time and stock of a closed year. Invoices from it can still be paid. If you find a mistake, unlock the year, correct it, and close it again.' }), el('table', {}, years.map((y) => el('tr', {}, el('td', {}, el('b', { textContent: y })), el('td', { textContent: closed.has(y) ? 'Closed' : 'Open' }), el('td.num', {}, btn(closed.has(y) ? 'warm' : '', closed.has(y) ? 'Unlock' : 'Close', async () => {
+      if (!confirm(closed.has(y) ? `Unlock ${y}? Its records can then be changed again until you close it.` : `Close ${y}? Its invoices, money, time and stock can’t be changed until you unlock it.`)) return;
+      await change('closeYear', { company: c, year: y, close: !closed.has(y) }); render();
+    })))))));
   }
   if (c && can('admin', 'view', c)) {
+    out.push(card('History', el('p.dim', { textContent: 'Everything anyone has changed in this company: who, when, and what it was before.' }), btn('', 'Show the history', () => go('#/history/' + c))));
     const conflicts = (await rows('conflict', null, true)).filter((x) => x.company_id === c && !x.resolved);
     if (conflicts.length) out.push(card('Changed on two devices at once', el('p.dim', { textContent: 'The later change was kept. This is what the other one said.' }), el('table', {}, conflicts.map((x) => el('tr', {}, el('td', { textContent: `${x.table_name}: ${x.column_name.replace(/_/g, ' ')}` }), el('td', { textContent: `Kept: ${x.kept ?? ''}` }), el('td', { textContent: `Other: ${x.lost ?? ''}` }), el('td.num', {}, btn('plain', 'OK', async () => { await change('save', { table: 'conflict', row: { ...x, resolved: 1 } }); render(); })))))));
   }
   out.push(card('Account', el('p', { textContent: `Signed in as ${st.username}.` }), el('div.tools', {}, btn('', 'Change password', async () => { if (await dialog('Change password', [{ k: 'current', label: 'Now', type: 'password', need: true }, { k: 'new', label: 'New, at least 10 characters', type: 'password', need: true }], {}, { save: (x) => call('POST', '/password', x) })) say('Changed.', true); }), btn('danger', 'Sign out', async () => { await call('POST', '/logout').catch(() => {}); setToken(null); location.reload(); }))));
   return out;
+};
+/** Who changed what, newest first. Older changes are fetched when asked for. */
+const past = {};
+pages.history = async (c) => {
+  if (!S.state.companies.some((x) => x.id === c)) { go('#/settings'); return []; }
+  const load = async (before) => { const r = await desk('history', { company: c, before }); past[c] = { next: r.next, list: [...(before ? past[c].list : []), ...r.entries] }; };
+  if (!past[c]?.more) await load(0); else past[c].more = false;
+  const { list, next } = past[c];
+  return [head(`History of ${company(c).name}`, btn('', 'Back', () => go('#/settings'))), table('history', list, [
+    { name: 'When', date: true, first: 'desc', get: (h) => isoDay(new Date(h.at)), show: (h) => el('span', { textContent: `${day(isoDay(new Date(h.at)))}, ${clock(h.at)}` }) }, { name: 'Who', get: (h) => h.who, show: (h) => el('div', {}, h.who, h.web ? el('div.small.dim', { textContent: 'on the web' }) : null) },
+    { name: 'What', get: (h) => `${h.kind} ${h.title}`, show: (h) => el('div', {}, el('b', { textContent: h.title || h.kind }), el('div.small.dim', { textContent: h.kind })) }, { name: 'Change', get: (h) => `${h.action} ${h.lines.join(' ')}`, show: (h) => el('div', {}, tag(h.action, h.action), h.lines.map((l) => el('div.small', { textContent: l }))) },
+  ], { filters: [{ name: 'Who', get: (h) => h.who }, { name: 'Kind', get: (h) => h.kind }, { name: 'Change', get: (h) => h.action }] }),
+  next ? el('div.tools', {}, btn('', 'Load older changes', async () => { await load(next); past[c].more = true; render(); }), el('span.dim', { textContent: `These go back to ${day(isoDay(new Date(Math.min(...list.map((h) => h.at)))))}. Search and filters only look at what is loaded.` })) : el('p.dim', { textContent: 'That is everything.' })];
 };
 const roleName = (a) => ROLES.find((r) => r[0].split(',').sort().join() === (a || '').split(',').sort().join())?.[1] || 'Custom';
 async function companyDialog(c) {
@@ -559,7 +589,7 @@ async function linkServer() {
 
 // ---- Around the pages
 const MENU = [['#/home', 'Home', () => true], ['#/time', 'Time', () => can('time', 'own')], ['#/work', 'Quotes, orders, invoices', () => can('work') || can('sales')], ['#/money', 'Money', () => can('money')], ['#/receipts', 'Receipts', () => can('purchasing', 'own')], ['#/buy', 'Purchasing', () => can('purchasing')], null, ['#/customers', 'Customers', () => can('contacts')], ['#/suppliers', 'Suppliers', () => can('contacts')], ['#/items', 'Inventory', () => can('inventory')], ['#/assets', 'Vehicles and assets', () => can('assets')], ['#/projects', 'Projects', () => can('projects')], null, ['#/summary', 'Summary', () => can('money')], ['#/settings', 'Settings', () => true]];
-const PARENT = { doc: 'work', invoice: 'work', asset: 'assets', project: 'projects' };
+const PARENT = { history: 'settings', doc: 'work', invoice: 'work', asset: 'assets', project: 'projects' };
 let current = '', turn = 0, ticking;
 async function render() {
   const mine = ++turn, [path, query] = (location.hash.slice(2) || 'home').split('?'), [name, arg] = path.split('/'), page = pages[name] ? name : 'home';

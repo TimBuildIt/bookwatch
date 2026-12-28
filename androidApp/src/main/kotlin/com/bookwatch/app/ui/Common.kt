@@ -41,6 +41,7 @@ import com.bookwatch.shared.schema.Item
 import com.bookwatch.shared.schema.Party
 import com.bookwatch.shared.schema.TableDef
 import com.bookwatch.shared.schema.Tables
+import com.bookwatch.shared.schema.TaxRate
 import com.bookwatch.shared.store.Store
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -80,7 +81,7 @@ fun title(d: Document?) = d?.let { "${it.number} ${it.title}".trim() }
 
 /** What the pickers of a form offer: this company's own things, without archived ones. */
 class Choices(private val store: Store, val company: String) {
-    private fun <E : Entity> live(t: TableDef<E>) = store.of(t, listOf(company)).filter { it.values["archived"] != true }
+    private fun <E : Entity> live(t: TableDef<E>) = store.of(t, listOf(company)).filter { it.values["archived"] != 1L }
     var parties: List<Party> = live(Tables.party).sortedBy { it.name.lowercase() }
     val customers get() = parties.filter { it.isCustomer }.map { PickerOption(it.id, it.name) }
     val suppliers get() = parties.filter { it.isSupplier }.map { PickerOption(it.id, it.name) }
@@ -96,6 +97,7 @@ class Choices(private val store: Store, val company: String) {
     val itemOptions = items.map { PickerOption(it.id, listOf(it.name, it.size, it.partNumber).filter(String::isNotBlank).joinToString(" · ")) }
     val rates = named(Tables.rate)
     val taxes = named(Tables.taxRate)
+    fun taxRate(id: String?): TaxRate? = store.get(Tables.taxRate, id)
     val members = store.of(Tables.member, listOf(company), "active = 1").map { PickerOption(it.id, it.name) }
     val own: Company? = store.get(Tables.company, company)
     fun categoryOptions(income: Boolean) = categories.filter { it.income == income }.map { PickerOption(it.id, it.name) }

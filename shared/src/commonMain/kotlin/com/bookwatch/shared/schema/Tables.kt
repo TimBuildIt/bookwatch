@@ -29,6 +29,8 @@ class Company(t: TableDef<Company>) : Entity(t) {
     var mileagePrice by number()
     var defaultMarkupPercent by number()
     var personal by flag()
+    /** Years that are finished, like "2024,2025". See domain/ClosedYears. */
+    var closedYears by text()
 }
 
 /** Someone money or work is exchanged with. The same business can be a customer and a supplier. */
@@ -46,6 +48,8 @@ class Party(t: TableDef<Party>) : Entity(t) {
     var notes by text()
     var dueDays by optNumber()
     var taxExempt by flag()
+    /** For customers where another place's sales tax applies. */
+    var taxRateId by optText()
     var rateId by optText()
     /** What buying from this supplier usually is; new receipts start with it. */
     var categoryId by optText()
@@ -61,9 +65,15 @@ class Rate(t: TableDef<Rate>) : Entity(t) {
     var overtimePercent by number(150)
 }
 
+/** A sales tax with what it applies to, because that differs from state to state. */
 class TaxRate(t: TableDef<TaxRate>) : Entity(t) {
     var name by text()
     var percent by number()
+    var taxMaterials by flag(true)
+    var taxLabor by flag()
+    /** Purchases charged on to a customer. */
+    var taxPurchases by flag()
+    var taxMileage by flag()
 }
 
 /** Groups work orders, purchases and time to see what something cost. */

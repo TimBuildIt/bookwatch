@@ -6,7 +6,9 @@ import com.bookwatch.shared.money.roundDiv
 import com.bookwatch.shared.schema.DocType
 import com.bookwatch.shared.schema.Document
 import com.bookwatch.shared.schema.Line
+import com.bookwatch.shared.schema.LineKind
 import com.bookwatch.shared.schema.Tables
+import com.bookwatch.shared.schema.TaxRate
 import com.bookwatch.shared.schema.Txn
 import com.bookwatch.shared.schema.TxnType
 import com.bookwatch.shared.store.Store
@@ -75,7 +77,8 @@ class Documents(private val store: Store, private val today: () -> String) {
         Tables.document, listOf(doc.companyId), "type = ? AND number = ? AND id != ?", listOf(doc.type, doc.number.trim(), doc.id),
     ).isNotEmpty()
 
-    fun new(company: String, type: String, fill: Document.() -> Unit = {}): Document = Tables.document.new(company) {
+    /** [usualTax] is off for documents that take over the tax of another one. */
+    fun new(company: String, type: String, usualTax: Boolean = true, fill: Document.() -> Unit = {}): Document = Tables.document.new(company) {
         this.type = type
         status = DocKind.of(type).statuses.first().first
         number = nextNumber(company, type)
@@ -84,9 +87,34 @@ class Documents(private val store: Store, private val today: () -> String) {
         if (type == DocType.QUOTE || type == DocType.INVOICE) {
             terms = (if (type == DocType.QUOTE) c?.quoteTerms else c?.invoiceTerms).orEmpty()
         }
-        if (DocKind.of(type).sales) setTax(this, c?.taxRateId)
         fill()
+        if (usualTax && DocKind.of(type).sales) setTax(this, usualTax(company, partyId))
         setDue(this)
+    }
+
+    /** The sales tax a customer gets unless something else is picked. */
+    fun usualTax(company: String, partyId: String?): String? =
+        (store.get(Tables.party, partyId)?.taxRateId ?: store.get(Tables.company, company)?.taxRateId)?.takeIf { store.get(Tables.taxRate, it)?.deletedAt == null }
+
+    /** Whether [rate] applies to this kind of line. A person can still decide otherwise for a single line. */
+    fun taxed(rate: TaxRate?, l: Line): Boolean = rate != null && when (l.kind) {
+        LineKind.LABOR -> rate.taxLabor
+        LineKind.MILEAGE -> rate.taxMileage
+        LineKind.EXPENSE -> rate.taxPurchases
+        else -> rate.taxMaterials && store.get(Tables.item, l.itemId)?.taxable != false
+    }
+
+    /** Another tax was picked: its percentage, and what it applies to. */
+    fun retax(doc: Document, lines: List<Line>, taxRateId: String?) {
+        setTax(doc, taxRateId)
+        val rate = store.get(Tables.taxRate, doc.taxRateId)
+        lines.forEach { it.taxable = taxed(rate, it) }
+    }
+
+    /** Before saving an edited document: its tax stays as it was, even if the rate changed since, unless another tax or customer was picked. */
+    fun checkTax(doc: Document) {
+        val old = store.get(Tables.document, doc.id)
+        if (old != null && old.taxRateId == doc.taxRateId && old.partyId == doc.partyId) doc.taxPercent = old.taxPercent else setTax(doc, doc.taxRateId)
     }
 
     fun setTax(doc: Document, taxRateId: String?) {
@@ -141,7 +169,7 @@ class Documents(private val store: Store, private val today: () -> String) {
         val left = remaining(doc, type)
         val toSupplier = type in DocType.PURCHASING
         val fromSupplier = doc.type in DocType.PURCHASING
-        val made = new(doc.companyId, type) {
+        val made = new(doc.companyId, type, usualTax = toSupplier != fromSupplier) {
             partyId = if (toSupplier == fromSupplier) doc.partyId else null
             projectId = doc.projectId
             title = doc.title

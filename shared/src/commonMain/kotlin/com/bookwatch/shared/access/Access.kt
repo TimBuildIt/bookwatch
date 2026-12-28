@@ -145,7 +145,7 @@ class Access(private val levels: Map<Area, Level>, val memberId: String?) {
         val FINAL = listOf("paid", "closed", "invoiced", "received", "accepted", "declined", "cancelled")
 
         private val OWNERS = setOf("company", "document", "txn", "receipt", "asset", "asset_event", "item", "project", "time_entry", "party")
-        private val PARTY_DETAILS = setOf("contact", "phone", "email", "website", "address", "account_number", "notes", "due_days", "tax_exempt", "rate_id", "category_id")
+        private val PARTY_DETAILS = setOf("contact", "phone", "email", "website", "address", "account_number", "notes", "due_days", "tax_exempt", "tax_rate_id", "rate_id", "category_id")
         private val DOCUMENT_MONEY = setOf("rate_id", "tax_rate_id", "tax_percent", "discount_cents", "total_cents", "tax_cents", "terms")
         private val WORK_ORDER_DETAILS = DOCUMENT_MONEY + setOf("description", "notes", "site_address", "asset_id", "source_id", "their_number")
         private val LINE_MONEY = setOf("unit_price", "unit_cost", "markup_percent", "amount_cents", "taxable", "category_id", "source_txn_id")

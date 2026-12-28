@@ -17,6 +17,7 @@ The exact fields are in [`Api.kt`](../shared/src/commonMain/kotlin/com/bookwatch
 | `POST /companies/{id}/push` | Send changes |
 | `POST /companies/{id}/pull` | Get changes since a version |
 | `POST /companies/{id}/rows` | Get certain rows, such as an old invoice that is opened |
+| `POST /companies/{id}/history` | Who changed what, newest first; needs “Company and people” |
 | `GET` / `PUT /companies/{id}/files/{attachment}` | A picture or PDF. Its SHA-256 has to match |
 | `PUT /companies/{id}/inbox?name=` | Hand in a receipt to be read |
 | `POST /desk/{action}` | Used by the web page only; may change at any time |

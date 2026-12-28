@@ -13,6 +13,8 @@ import com.bookwatch.shared.sync.LinkRequest
 import com.bookwatch.shared.sync.LoginRequest
 import com.bookwatch.shared.sync.NewCompany
 import com.bookwatch.shared.sync.PasswordChange
+import com.bookwatch.shared.sync.HistoryRequest
+import com.bookwatch.shared.sync.HistoryResponse
 import com.bookwatch.shared.sync.PullRequest
 import com.bookwatch.shared.sync.PullResponse
 import com.bookwatch.shared.sync.PushRequest
@@ -58,7 +60,7 @@ import kotlinx.serialization.KSerializer
 import org.slf4j.LoggerFactory
 import java.io.File
 
-const val VERSION = "0.1.0"
+const val VERSION = "0.2.0"
 private const val MAX_JSON = 32L * 1024 * 1024
 private val log = LoggerFactory.getLogger("bookwatch")
 
@@ -169,6 +171,8 @@ fun Application.api(s: Server) {
                 }
                 post("/pull") { val u = user(call); val q = call.read(PullRequest.serializer(), 1_000_000); call.send(PullResponse.serializer(), io { s.db.tx { c -> s.books.pull(c, s.auth.seat(c, u, call.company), q) } }) }
                 post("/rows") { val u = user(call); val q = call.read(RowsRequest.serializer(), 1_000_000); call.send(RowsResponse.serializer(), io { s.db.tx { c -> s.books.rows(c, s.auth.seat(c, u, call.company), q) } }) }
+
+                post("/history") { val u = user(call); val q = call.read(HistoryRequest.serializer(), 10_000); call.send(HistoryResponse.serializer(), io { s.db.tx { c -> s.books.history(c, s.auth.seat(c, u, call.company), q) } }) }
 
                 post("/invites") {
                     val u = user(call); val q = call.read(InviteRequest.serializer(), 10_000)

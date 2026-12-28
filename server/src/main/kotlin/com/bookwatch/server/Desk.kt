@@ -10,7 +10,9 @@ import com.bookwatch.shared.domain.LaborLines
 import com.bookwatch.shared.domain.Reminders
 import com.bookwatch.shared.domain.Reports
 import com.bookwatch.shared.domain.TimeBook
+import com.bookwatch.shared.domain.closeYear
 import com.bookwatch.shared.domain.recalculate
+import com.bookwatch.shared.access.Area
 import com.bookwatch.shared.schema.AssetEvent
 import com.bookwatch.shared.schema.DocType
 import com.bookwatch.shared.schema.Document
@@ -32,6 +34,8 @@ import com.bookwatch.shared.store.links
 import com.bookwatch.shared.store.saveConnection
 import com.bookwatch.shared.store.saveLink
 import com.bookwatch.shared.sync.FileVault
+import com.bookwatch.shared.sync.History
+import com.bookwatch.shared.sync.ServerException
 import com.bookwatch.shared.sync.KeepRules
 import com.bookwatch.shared.sync.Session
 import com.bookwatch.shared.sync.Sync
@@ -196,7 +200,7 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
     private fun companies(q: JsonObject): List<String> = store.links().map { it.companyId }.let { all -> q.texts("companies").ifEmpty { all }.filter { it in all } }
 
     /** The answer, and whether something was changed that should go to the server now. */
-    private fun answer(action: String, q: JsonObject): Pair<JsonElement, Boolean> = when (action) {
+    private suspend fun answer(action: String, q: JsonObject): Pair<JsonElement, Boolean> = when (action) {
         "refresh", "state" -> state() to false
         "rows" -> {
             val t = Tables.byName(q.str("table") ?: "") ?: throw Refused(404, "No such list.")
@@ -251,9 +255,33 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
         "saveDocument" -> {
             val d = into(Tables.document, q["document"]!!.jsonObject)
             val lines = q.rows("lines").map { into(Tables.line, JsonObject(it + ("company_id" to JsonPrimitive(d.companyId)))).recalculate() }
-            documents.setTax(d, d.taxRateId)
+            documents.checkTax(d)
             documents.save(d, lines)
             out(d) to true
+        }
+        // Another tax or customer was picked on the page: what that does to the document, without saving it.
+        "retax" -> {
+            val d = into(Tables.document, q["document"]!!.jsonObject)
+            val lines = q.rows("lines").map { into(Tables.line, JsonObject(it + ("company_id" to JsonPrimitive(d.companyId)))) }
+            documents.retax(d, lines, if (q.flag("usual")) documents.usualTax(d.companyId, d.partyId) else d.taxRateId)
+            documents.setDue(d)
+            obj("tax_rate_id" to d.taxRateId, "tax_percent" to d.taxPercent, "due_on" to d.dueOn, "taxable" to lines.associate { it.id to if (it.taxable) 1 else 0 }) to false
+        }
+        "closeYear" -> {
+            val c = need(Tables.company, q.str("company"))
+            if (store.link(c.id)?.accessRules()?.edit(Area.Admin) != true) throw Refused(403, "You don't have permission to change company settings.")
+            store.closeYear(c.id, q.long("year")!!.toInt(), q.flag("close"), today())
+            JsonNull to true
+        }
+        "history" -> {
+            val c = need(Tables.company, q.str("company"))
+            val got = try { sync.history(c.id, q.long("before") ?: 0) } catch (e: ServerException) { throw Refused(e.status, e.message!!) } catch (e: java.io.IOException) { throw Refused(502, "The server can't be reached right now.") }
+            obj(
+                "next" to (got?.next ?: 0L),
+                "entries" to got?.let { History.tell(it, c.currency, zone) }.orEmpty().map { h ->
+                    mapOf("id" to h.version, "at" to h.at, "who" to h.who, "web" to h.web, "kind" to h.kind, "title" to h.title, "action" to h.action, "lines" to h.lines)
+                },
+            ) to false
         }
         "invoiceSources" -> {
             val c = q.str("company")!!

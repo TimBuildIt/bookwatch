@@ -3,6 +3,8 @@ package com.bookwatch.shared.store
 import app.cash.sqldelight.TransacterImpl
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
+import com.bookwatch.shared.domain.BookException
+import com.bookwatch.shared.domain.ClosedYears
 import com.bookwatch.shared.schema.ColType
 import com.bookwatch.shared.schema.Entity
 import com.bookwatch.shared.schema.TableDef
@@ -150,6 +152,7 @@ class Store(private val driver: SqlDriver, private val now: () -> Long = { Clock
             val at = now()
             e.values["updated_at"] = at
             if (old == null) {
+                guard(e, null)
                 e.values["created_at"] = at
                 insert(e, version = 0, dirty = "*", mutation = newId())
             } else {
@@ -158,6 +161,7 @@ class Store(private val driver: SqlDriver, private val now: () -> Long = { Clock
                 e.loaded?.let { was -> columns.filter { e.values[it] == was[it] }.forEach { e.values[it] = old.values[it]; was[it] = old.values[it] } }
                 val diff = columns.filter { e.values[it] != old.values[it] }
                 if (diff.isNotEmpty()) {
+                    guard(e, old)
                     val before = rows("SELECT _dirty FROM \"${t.name}\" WHERE id = ?", listOf(e.id), listOf(ColType.Text)).first()[0] as String
                     val dirty = if (before == "*") "*" else (before.split(',').filter { it.isNotEmpty() } + diff).distinct().joinToString(",")
                     exec(
@@ -168,6 +172,12 @@ class Store(private val driver: SqlDriver, private val now: () -> Long = { Clock
             }
             touch(t.name)
         }
+    }
+
+    /** Refuses changes to years that are closed. The server checks the same. */
+    private fun guard(e: Entity, old: Entity?) {
+        val c = rows("SELECT closed_years, name FROM company WHERE id = ?", listOf(e.companyId), listOf(ColType.Text, ColType.Text)).firstOrNull() ?: return
+        ClosedYears.problem(c[0] as String, c[1] as String, e.table, old?.values, e.values) { table, id -> Tables.byName(table)?.let { get(it, id)?.values } }?.let { throw BookException(it) }
     }
 
     /** Marks rows deleted. They stay as tombstones so the deletion reaches the other devices. */

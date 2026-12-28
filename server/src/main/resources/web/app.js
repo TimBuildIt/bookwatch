@@ -147,8 +147,18 @@ export function field(f, row, changed = () => {}) {
 }
 export const fields = (list, row, changed) => el('div.grid', {}, list.filter(Boolean).map((f) => field(f, row, changed)));
 
+/** Fills in the choices of pickers that only name their table. */
+async function withChoices(list, row) {
+  return Promise.all(list.filter(Boolean).map(async (f) => {
+    if (!f.table) return f;
+    const all = await rows(f.table, null, true);
+    return { ...f, options: () => all.filter((r) => r.company_id === row.company_id && !r.archived).map((r) => [r.id, r.name]) };
+  }));
+}
+
 /** A dialog with a form. Resolves with whatever [save] returned, or null when it was closed. */
-export function dialog(title, list, row, { save, remove, extra, label = 'Save' } = {}) {
+export async function dialog(title, given, row, { save, remove, extra, label = 'Save' } = {}) {
+  const list = await withChoices(given, row);
   return new Promise((done) => {
     const ok = el('button.go', { textContent: label });
     const more = el('div');

@@ -237,7 +237,11 @@ private fun CompanyPage(id: String) {
             if (a.rules.view(Area.Sales)) {
                 val e = a.rules.edit(Area.Sales)
                 Section("Hourly rates", action = { if (e) TextButton({ nav.open { RatePage(null, id) } }) { Text("Add") } }) { a.rates.forEach { r -> ListRow(r.name, r.overtimeDailyMinutes?.let { "Overtime after ${it / 60.0} h a day" }.orEmpty(), "${co.cash(id, r.hourlyCents)}/h", modifier = if (e) Modifier.clickable { nav.open { RatePage(r.id, id) } } else Modifier) }; if (a.rates.isEmpty()) Note("None yet.") }
-                Section("Sales taxes", action = { if (e) TextButton({ nav.open { TaxPage(null, id) } }) { Text("Add") } }) { a.taxes.forEach { r -> ListRow(r.name, "", formatPercent(r.percent), modifier = if (e) Modifier.clickable { nav.open { TaxPage(r.id, id) } } else Modifier) }; if (a.taxes.isEmpty()) Note("None yet.") }
+                Section("Sales taxes", action = { if (e) TextButton({ nav.open { TaxPage(null, id) } }) { Text("Add") } }) { a.taxes.forEach { r -> ListRow(r.name, listOfNotNull("materials".takeIf { r.taxMaterials }, "labor".takeIf { r.taxLabor }, "purchases charged on".takeIf { r.taxPurchases }, "mileage".takeIf { r.taxMileage }).joinToString(", ").ifEmpty { "nothing" }.let { "On $it" }, formatPercent(r.percent), modifier = if (e) Modifier.clickable { nav.open { TaxPage(r.id, id) } } else Modifier) }; if (a.taxes.isEmpty()) Note("None yet.") }
+            }
+            if (a.rules.edit(Area.Admin)) YearsSection(a.c)
+            if (a.rules.view(Area.Admin)) Section("History", action = { if (a.server != null) TextButton({ nav.open { HistoryPage(id) } }) { Text("Show") } }) {
+                Note(if (a.server != null) "Everything anyone has changed in this company: who, when, and what it was before." else "The server keeps track of who changed what. This company is only on this phone, so it has no history.")
             }
             if (a.server != null) KeepSection(id, a.projects)
             Section(if (a.server == null) "Only on this phone" else "On ${a.server.url.substringAfter("://")}") {
@@ -294,7 +298,71 @@ private fun RatePage(id: String?, company: String) = RowPage(Tables.rate, id, co
 }
 
 @Composable
-private fun TaxPage(id: String?, company: String) = RowPage(Tables.taxRate, id, company, "Sales tax", ready = { it.name.isNotBlank() }) { f, r, _ -> f.Text("Name", r::name); f.Number("Percent", 3, r::percent); Note("Documents keep the percentage they were saved with.") }
+private fun TaxPage(id: String?, company: String) = RowPage(Tables.taxRate, id, company, "Sales tax", ready = { it.name.isNotBlank() }) { f, r, _ ->
+    f.Text("Name, for example the state", r::name); f.Number("Percent", 3, r::percent)
+    Note("What it applies to. That differs from state to state.", Modifier.padding(top = 8.dp))
+    f.Check("Materials", r::taxMaterials); f.Check("Labor", r::taxLabor); f.Check("Purchases charged on", r::taxPurchases); f.Check("Mileage", r::taxMileage)
+    Note("Every line of a quote or invoice can still be changed by hand. Existing documents stay as they are.")
+}
+
+/** Finished years nobody can change until they are unlocked. */
+@Composable
+private fun YearsSection(c: Company) {
+    val core = LocalCore.current; var asking by remember { mutableStateOf<Int?>(null) }
+    val closed = ClosedYears.parse(c.closedYears); val now = todayIso().take(4).toInt()
+    Section("Closed years") {
+        Note("Nobody can change the invoices, money, time and stock of a closed year. Invoices from it can still be paid. If you find a mistake, unlock the year, correct it, and close it again.")
+        ((now - 7 until now) + closed).distinct().sortedDescending().forEach { y ->
+            ListRow("$y", if (y in closed) "Closed" else "Open", if (y in closed) "Unlock" else "Close", edge = if (y in closed) MaterialTheme.colorScheme.primary else null, endColor = MaterialTheme.colorScheme.secondary, modifier = Modifier.clickable { asking = y })
+        }
+    }
+    asking?.let { y ->
+        val shut = y in closed
+        ConfirmDeleteDialog(
+            if (shut) "Unlock $y?" else "Close $y?", if (shut) "Its records can then be changed again until you close it." else "Its invoices, money, time and stock can't be changed until you unlock it.",
+            { asking = null; core.act({ core.say(if (shut) "$y is unlocked." else "$y is closed.") }) { core.store.closeYear(c.id, y, !shut, todayIso()) } }, { asking = null }, if (shut) "Unlock" else "Close",
+        )
+    }
+}
+
+/** Who changed what, newest first. It lives on the server; older changes are fetched when asked for. */
+@Composable
+private fun HistoryPage(company: String) = ListScreen("History") {
+    val core = LocalCore.current; val co = LocalCompanies.current
+    var list by remember { mutableStateOf<List<Happening>?>(null) }; var next by remember { mutableStateOf(0L) }; var busy by remember { mutableStateOf(true) }
+    fun fetch(before: Long) {
+        busy = true
+        core.act({ r: Pair<List<Happening>, Long> -> list = list.orEmpty() + r.first; next = r.second; busy = false }) {
+            try {
+                val r = core.sync.history(company, before) ?: throw BookException("This company isn't on a server.")
+                History.tell(r, co.sign(company), zone) to r.next
+            } catch (e: Exception) { busy = false; throw e }
+        }
+    }
+    LaunchedEffect(company) { fetch(0) }
+    ListPage(
+        list, "history", "changes", { "${it.version}" }, { listOf(it.who, it.kind, it.title, it.action) + it.lines },
+        listOf(SortBy("Date", true, { h -> day(local(h.at).date.toString()) }) { it.version }, SortBy("Who", false, { it.who }) { it.who.lowercase() }),
+        date = { local(it.at).date.toString() },
+        filters = listOf(FilterBy("Who") { PickerOption(it.who, it.who) }, FilterBy("Kind") { PickerOption(it.kind, it.kind) }, FilterBy("Change", false) { PickerOption(it.action, it.action) }),
+        header = { _, _ ->
+            item("more") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    val oldest = list?.minOfOrNull { it.at }
+                    if (busy) Note("Asking the server…") else if (oldest == null && next == 0L) TextButton({ fetch(0) }) { Text("Try again") }
+                    else if (next == 0L) Note("Everything is loaded.")
+                    else { Note("Loaded back to ${day(local(oldest ?: 0).date.toString())}. Search and filters only look at what is loaded."); TextButton({ fetch(next) }) { Text("Load older changes") } }
+                }
+            }
+        },
+    ) { h ->
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Row { Text(h.title.ifBlank { h.kind }, Modifier.weight(1f), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold); Text(h.action, color = if (h.action == "deleted") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
+            Note("${h.kind} · ${h.who}${if (h.web) " on the web" else ""} · ${day(local(h.at).date.toString())}, ${clock(h.at)}")
+            h.lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        }
+    }
+}
 
 private fun roleName(a: String) = Role.entries.firstOrNull { it.access.split(',').toSet() == a.split(',').toSet() }?.label ?: "Custom"
 

@@ -108,6 +108,12 @@ class Sync(
 ) {
     fun api(c: Connection): Api = Api(http, c.url, token(c.id) ?: throw ServerException(401, "Sign in to ${c.url} again."))
 
+    /** What was changed in a company and by whom, from its server. Null for a company that only lives on this device. */
+    suspend fun history(company: String, before: Long): HistoryResponse? {
+        val c = store.connections().firstOrNull { it.id == store.link(company)?.connectionId } ?: return null
+        return api(c).post("/companies/$company/history", HistoryRequest.serializer(), HistoryRequest(before), HistoryResponse.serializer())
+    }
+
     /** [heavy] allows sending and fetching pictures (false on mobile data when set to Wi-Fi only). */
     suspend fun run(company: String, heavy: Boolean) {
         val link = store.link(company) ?: return

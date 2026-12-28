@@ -15,6 +15,25 @@ import kotlin.test.assertEquals
 class RestoreTest : Bench() {
     @Test fun theBackupIsBehindThePhones() = restored(0)
 
+    /** A new version of the server starts on the database of an older one and adds what is missing. */
+    @Test fun aDatabaseFromTheFirstVersionIsBroughtUpToDate() {
+        val shop = Shop()
+        val state = Tables.taxRate.new(shop.company) { name = "State"; percent = 6000 }
+        shop.owner.store.save(state); shop.owner.sync(shop.company)
+        shop.server.first.db.tx { c ->
+            listOf("company" to "closed_years", "party" to "tax_rate_id", "tax_rate" to "tax_materials", "tax_rate" to "tax_labor", "tax_rate" to "tax_purchases", "tax_rate" to "tax_mileage")
+                .forEach { (table, column) -> c.run("ALTER TABLE $table DROP COLUMN $column") }
+        }
+        val (_, url) = start(backup = shop.server.first.backup())
+        val p = Phone(url)
+        p.signIn(runBlocking { Api(http, url, "").post("/login", LoginRequest.serializer(), LoginRequest("owner", "correct horse", p.device), Session.serializer()) })
+        p.sync(shop.company)
+        val t = p.store.get(Tables.taxRate, state.id)!!
+        assertEquals(listOf(6000L, true, false, false, false), listOf(t.percent, t.taxMaterials, t.taxLabor, t.taxPurchases, t.taxMileage))
+        p.store.save(t.apply { taxLabor = true }); p.sync(shop.company)
+        assertEquals(0, p.store.dirtyCount(shop.company))
+    }
+
     /** By the time the phones come back, the restored server has counted past the number they had got to. */
     @Test fun theRestoredServerHasMovedOn() = restored(40)
 

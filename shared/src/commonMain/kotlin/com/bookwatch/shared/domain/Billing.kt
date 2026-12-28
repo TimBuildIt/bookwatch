@@ -56,21 +56,22 @@ class Billing(private val store: Store, private val documents: Documents, privat
         periods: Periods,
     ): InvoiceDraft {
         val first = orders.firstOrNull()
-        val doc = documents.new(company, DocType.INVOICE) {
+        val doc = documents.new(company, DocType.INVOICE, usualTax = false) {
             this.partyId = first?.partyId ?: partyId
             projectId = orders.map { it.projectId }.distinct().singleOrNull()
             title = orders.joinToString(", ") { it.title.ifBlank { it.number } }
             siteAddress = first?.siteAddress.orEmpty()
             sourceId = orders.singleOrNull()?.id
-            documents.setTax(this, first?.taxRateId ?: store.get(Tables.company, company)?.taxRateId)
+            documents.setTax(this, first?.taxRateId ?: documents.usualTax(company, this.partyId))
         }
+        val tax = store.get(Tables.taxRate, doc.taxRateId)
         val lines = ArrayList<Line>()
         val timeLines = LinkedHashMap<String, List<String>>()
 
         val entries = if (entryIds != null) unbilledTime(company, "1=1", emptyList()).filter { it.id in entryIds }
         else if (orders.isNotEmpty()) unbilledTime(company, "work_order_id IN (${orders.joinToString { "?" }})", orders.map { it.id })
         else unbilledTime(company, "party_id = ?", listOf(partyId ?: ""))
-        labor(company, entries, style, periods).forEach { (line, ids) -> lines += line; timeLines[line.id] = ids }
+        labor(company, entries, style, periods).forEach { (line, ids) -> line.taxable = documents.taxed(tax, line); lines += line; timeLines[line.id] = ids }
 
         orders.forEach { order ->
             val left = documents.remaining(order, DocType.INVOICE)
@@ -81,6 +82,8 @@ class Billing(private val store: Store, private val documents: Documents, privat
                     id = own
                     sourceLineId = l.id
                     qty = left.getValue(l.id)
+                    // What was ticked on the order stays, unless the order had no tax picked.
+                    if (order.taxRateId == null) taxable = documents.taxed(tax, this)
                     recalculate()
                 }
             }
@@ -95,6 +98,7 @@ class Billing(private val store: Store, private val documents: Documents, privat
                 unitPrice = centsToPrice(t.amountCents)
                 unitCost = centsToPrice(t.amountCents)
                 markupPercent = purchaseMarkup
+                taxable = documents.taxed(tax, this)
                 recalculate()
             }
         }

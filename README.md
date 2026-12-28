@@ -58,6 +58,9 @@ You need something that runs Docker. BookWatch is two containers in one file: th
        healthcheck: { test: ["CMD-SHELL", "pg_isready -U bookwatch"], interval: 5s, retries: 20 }
    ```
 
+   The paths must start with `/mnt/`, then the name of your pool. Without it the app fails with “mkdir … read-only file
+   system”.
+
 3. Open the log of the `bookwatch` container. It shows a **setup code**.
 4. Open `http://<your server>:8080`, enter the code and make your login.
 

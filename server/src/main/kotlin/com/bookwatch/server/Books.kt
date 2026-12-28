@@ -3,6 +3,7 @@ package com.bookwatch.server
 import com.bookwatch.shared.access.Access
 import com.bookwatch.shared.access.Area
 import com.bookwatch.shared.access.Role
+import com.bookwatch.shared.domain.ClosedYears
 import com.bookwatch.shared.domain.Ledger
 import com.bookwatch.shared.schema.ColType
 import com.bookwatch.shared.schema.TableDef
@@ -10,6 +11,10 @@ import com.bookwatch.shared.schema.Tables
 import com.bookwatch.shared.schema.isUuid
 import com.bookwatch.shared.schema.newId
 import com.bookwatch.shared.sync.Carry
+import com.bookwatch.shared.sync.History
+import com.bookwatch.shared.sync.HistoryEntry
+import com.bookwatch.shared.sync.HistoryRequest
+import com.bookwatch.shared.sync.HistoryResponse
 import com.bookwatch.shared.sync.PullRequest
 import com.bookwatch.shared.sync.PullResponse
 import com.bookwatch.shared.sync.PullRow
@@ -104,6 +109,9 @@ class Books(private val db: Db) {
         val new = (old ?: defaults(t)) + mine + mapOf("id" to row.id, "company_id" to seat.companyId)
         val parent = { table: String, id: String -> lookup.get(table, id) }
         seat.access.refusal(t.name, old, new, parent)?.let { return refuse(it) }
+        lookup.get("company", seat.companyId)?.let { own ->
+            ClosedYears.problem(own["closed_years"] as String, own["name"] as String, t, old, new, parent)?.let { return refuse(it) }
+        }
         if (t.name == "company" && row.id != seat.companyId) return refuse("That isn't this company.")
         if (t.name == "member" && old != null && removesLastAdmin(c, seat.companyId, row.id, new)) return refuse("Someone has to stay in charge of the company.")
 
@@ -252,6 +260,44 @@ class Books(private val db: Db) {
             }
             PullRow(table, id, version, toJson(t, r - seat.access.hidden(table, r)))
         }
+    }
+
+    // ---- Who changed what
+
+    /** The log, newest first, for whoever runs the company. Records and columns they may not see are left out here too. */
+    fun history(c: Connection, seat: Seat, q: HistoryRequest): HistoryResponse {
+        if (!seat.access.view(Area.Admin)) throw Refused(403, "Only someone in charge of the company can see who changed what.")
+        class Entry(val version: Long, val table: String, val id: String, val member: String?, val device: String, val at: Long, val changes: JsonObject)
+        val limit = q.limit.coerceIn(1, 1000)
+        val found = c.query(
+            "SELECT version, tbl, id, member_id, device, at, changes FROM _log WHERE company_id = ? AND version < ? AND tbl != 'conflict' ORDER BY version DESC LIMIT ?",
+            seat.companyId, if (q.before > 0) q.before else Long.MAX_VALUE, limit + 1,
+        ) { Entry(it.getLong(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5), it.getLong(6), Json.parseToJsonElement(it.getString(7)).jsonObject) }
+        val lookup = Lookup(c, seat.companyId)
+        val page = found.take(limit)
+        page.groupBy { it.table }.forEach { (table, list) -> lookup.load(table, list.map { it.id }); lookup.parentsOf(table, list.mapNotNull { lookup.get(table, it.id) }) }
+        val entries = page.mapNotNull { e ->
+            val t = Tables.byName(e.table) ?: return@mapNotNull null
+            val row = lookup.get(e.table, e.id) ?: return@mapNotNull null
+            if (!seat.access.sees(e.table, row, lookup::get)) return@mapNotNull null
+            val hidden = seat.access.hidden(e.table, row) + "raw_text"
+            val changes = JsonObject(e.changes - hidden)
+            if (changes.isEmpty()) null else HistoryEntry(e.version, e.at, e.member, e.device.startsWith("desk-"), e.table, e.id, toJson(t, row - hidden), changes)
+        }
+        val wanted = HashMap<String, MutableSet<String>>()
+        entries.forEach { e ->
+            e.member?.let { wanted.getOrPut("member") { HashSet() } += it }
+            (e.changes.entries + e.row.entries).forEach { (column, v) ->
+                val table = History.REFERENCES[column] ?: return@forEach
+                (if (v is JsonArray) v else listOf(v)).forEach { id -> (id as? JsonPrimitive)?.takeIf { it.isString }?.let { wanted.getOrPut(table) { HashSet() } += it.content } }
+            }
+        }
+        wanted.forEach { (table, ids) -> lookup.load(table, ids) }
+        val names = HashMap<String, String>()
+        fun name(table: String, id: String): String? = lookup.get(table, id)?.let { r -> History.title(table, r) { other -> other?.let { o -> if (table == "txn") lookup.get("party", o)?.get("name") as String? else null } } }
+        // Being named in a record doesn't open another one: names follow the same rules.
+        wanted.forEach { (table, ids) -> ids.forEach { id -> if (lookup.get(table, id)?.let { seat.access.sees(table, it, lookup::get) } == true) name(table, id)?.takeIf { it.isNotBlank() }?.let { names[id] = it } } }
+        return HistoryResponse(entries, names, if (found.size > limit) page.last().version else 0)
     }
 
     // ---- Files

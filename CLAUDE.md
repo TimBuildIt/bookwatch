@@ -208,6 +208,10 @@ Everything above is the general direction. This part says what BookWatch is. **W
 - **Balances and stock on hand are worked out, not stored.** When a phone drops old rows, the server sends their total (the "carry") so balances stay right.
 - **Receipts** from the server's inbox folder or the phone become suggestions. Nothing reaches the books until a person approves it, and the picture stays linked.
 
+- **Sales tax** is a rate plus what it applies to (materials, labor, purchases charged on, mileage), because states differ. The rate comes from the customer, otherwise the company. `Documents.taxed` decides for each line, and a person can overrule it.
+- **Closed years** (`ClosedYears.kt`) can't be changed until someone in charge unlocks them. What belongs to a later year still works: paying an old invoice, invoicing old hours, ticking off a bank line. A new table with money, time or stock in it needs a line there.
+- **History** comes from the server's `_log`, which records every change to a company's records. Anything that writes to the server's tables must go through `Books.write`, or the change is missing from it.
+
 ## Technical rules
 
 - `shared/.../schema/Tables.kt` is the only definition of the data. The phone's SQLite tables, the server's PostgreSQL tables and the sync format all come from it.

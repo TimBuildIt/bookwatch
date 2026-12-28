@@ -106,7 +106,7 @@ private fun PartyPage(id: String?, company: String, customer: Boolean) {
         Side { f.Text("Phone", p::phone, Modifier.weight(1f), type = KeyboardType.Phone); f.Text("Email", p::email, Modifier.weight(1f), type = KeyboardType.Email) }
         f.Text("Address", p::address, lines = 2); f.Text("Website", p::website, type = KeyboardType.Uri)
         Side { f.Check("Customer", p::isCustomer, Modifier.weight(1f)); f.Check("Supplier", p::isSupplier, Modifier.weight(1f)) }
-        if (p.isCustomer) { if (rights.view(Area.Sales)) f.Pick("Hourly rate", k.rates, p::rateId, none = "The company's usual", was = k.was(Tables.rate, p.rateId)); f.Check("Pays no sales tax", p::taxExempt) }
+        if (p.isCustomer) { if (rights.view(Area.Sales)) f.Pick("Hourly rate", k.rates, p::rateId, none = "The company's usual", was = k.was(Tables.rate, p.rateId)); f.Check("Pays no sales tax", p::taxExempt); if (rights.view(Area.Sales) && k.taxes.isNotEmpty()) f.Pick("Sales tax", k.taxes, p::taxRateId, none = "The company's usual", was = k.was(Tables.taxRate, p.taxRateId)) }
         if (p.isSupplier) { f.Text("Our account number there", p::accountNumber); if (rights.view(Area.Money)) f.Pick("Usual category", k.categoryOptions(false), p::categoryId, was = k.was(Tables.category, p.categoryId)) }
         f.Optional("Days to pay (empty: as usual)", 0, p::dueDays); f.Text("Notes", p::notes, lines = 2); f.Check("Archived", p::archived)
         if (id != null) FilesSection("party", id, company)

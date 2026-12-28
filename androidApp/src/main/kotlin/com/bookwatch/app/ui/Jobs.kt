@@ -183,7 +183,7 @@ private fun DocEditor(d: Document, first: List<Line>, fresh: Boolean) {
     FormPage(
         if (fresh) "New ${kind.label.lowercase()}" else d.number, form, ready = d.number.isNotBlank(),
         onSave = if (!edit) null else ({
-            core.act({ if (fresh) nav.replace { DocPage(d.id) } else nav.back() }) { core.store.tx { core.documents.setTax(d, d.taxRateId); core.documents.save(d, lines) } }
+            core.act({ if (fresh) nav.replace { DocPage(d.id) } else nav.back() }) { core.store.tx { core.documents.checkTax(d); core.documents.save(d, lines) } }
         }),
         onDelete = if (fresh || !edit) null else ({ core.act({ nav.back() }) { core.documents.deleteProblem(d)?.let { throw BookException(it) }; core.documents.delete(d) } }), deleteText = "$name is removed on every device. Time and purchases on it can be invoiced again.",
         actions = {
@@ -211,9 +211,9 @@ private fun DocEditor(d: Document, first: List<Line>, fresh: Boolean) {
             if (rules.edit(Area.Sales) && (more?.unbilled ?: 0) > 0) BigButton("Invoice ${co.cash(c, more!!.unbilled)}") { if (form.changes > 0) core.say("Save your changes first.") else nav.open { InvoiceBuilder(c, d.partyId, setOf(d.id), emptySet()) } }
             if (rules.edit(Area.Money)) BigButton("Add expense", MaterialTheme.colorScheme.tertiary) { nav.open { TxnPage(null, c, "expense") { it.workOrderId = d.id; it.projectId = d.projectId; it.billable = true } } }
         }
-        if (!edit) ReadOnly(d, k, co) else DocHead(form, d, k, rules.edit(Area.Contacts))
+        if (!edit) ReadOnly(d, k, co) else DocHead(form, d, lines, k, rules.edit(Area.Contacts))
         Lines(form, d, lines, k, edit, prices, emptySet())
-        if (edit) DocFields(form, d, k, rules.edit(Area.Projects), prices)
+        if (edit) DocFields(form, d, lines, k, rules.edit(Area.Projects), prices)
         if (fresh) return@FormPage
         val m = more ?: return@FormPage
         if (kind.hasPayments) Section("Payments", action = {
@@ -243,10 +243,10 @@ private fun ReadOnly(d: Document, k: Choices, co: Companies) = Section("") {
 }
 
 @Composable
-private fun DocHead(form: Form, d: Document, k: Choices, contacts: Boolean) {
+private fun DocHead(form: Form, d: Document, lines: List<Line>, k: Choices, contacts: Boolean) {
     val core = LocalCore.current; val kind = DocKind.of(d.type); val customer = kind.sales
     // Who it's for decides the tax and when it is due.
-    fun follow() = core.act({ _: Unit -> form.touched() }) { core.documents.setTax(d, d.taxRateId ?: k.own?.taxRateId); core.documents.setDue(d) }
+    fun follow() = core.act({ _: Unit -> form.touched() }) { if (customer) core.documents.retax(d, lines, core.documents.usualTax(d.companyId, d.partyId)); core.documents.setDue(d) }
     form.Pick(if (customer) "Customer" else "Supplier", if (customer) k.customers else k.suppliers, d::partyId, was = k.was(Tables.party, d.partyId), onAdd = if (contacts) ({ d.partyId = k.addParty(it, customer) }) else null, onChange = { follow() })
     form.Text("Title", d::title)
     form.Choice("Status", kind.statuses.filter { !kind.hasPayments || it.first !in listOf("partial", "paid") || it.first == d.status }, d::status)
@@ -254,7 +254,7 @@ private fun DocHead(form: Form, d: Document, k: Choices, contacts: Boolean) {
 
 /** The rest, under the lines because it is changed less often. */
 @Composable
-private fun DocFields(form: Form, d: Document, k: Choices, projects: Boolean, prices: Boolean, title: Boolean = false) {
+private fun DocFields(form: Form, d: Document, lines: List<Line>, k: Choices, projects: Boolean, prices: Boolean, title: Boolean = false) {
     val core = LocalCore.current; val kind = DocKind.of(d.type); val customer = kind.sales
     if (title) form.Text("Title", d::title)
     form.Text("Number", d::number)
@@ -269,7 +269,7 @@ private fun DocFields(form: Form, d: Document, k: Choices, projects: Boolean, pr
     }
     if (customer) form.Text("Where the work is", d::siteAddress) else form.Text("Their number", d::theirNumber)
     if (prices) Side {
-        form.Pick("Sales tax", k.taxes, d::taxRateId, Modifier.weight(1f), none = "No tax", was = k.was(Tables.taxRate, d.taxRateId), onChange = { core.act({ _: Unit -> form.touched() }) { core.documents.setTax(d, d.taxRateId) } })
+        form.Pick("Sales tax", k.taxes, d::taxRateId, Modifier.weight(1f), none = "No tax", was = k.was(Tables.taxRate, d.taxRateId), onChange = { core.act({ _: Unit -> form.touched() }) { core.documents.retax(d, lines, d.taxRateId) } })
         form.Money("Discount", d::discountCents, Modifier.weight(1f))
     }
     form.Text(if (d.type == DocType.WORK_ORDER) "What has to be done" else "Description", d::description, lines = 2)
@@ -283,7 +283,8 @@ private fun Lines(form: Form, d: Document, lines: SnapshotStateList<Line>, k: Ch
     val nav = LocalNav.current; val co = LocalCompanies.current; val c = d.companyId
     form.changes
     Section("Lines", action = {
-        if (edit) TextButton({ nav.open { LinePage(Tables.line.new(c) { taxable = d.taxRateId != null && DocKind.of(d.type).sales }, d, k, prices, false, null) { lines += it; form.touched() } } }) { Text("Add line") }
+        val tax = k.taxRate(d.taxRateId)
+        if (edit) TextButton({ nav.open { LinePage(Tables.line.new(c) { taxable = tax?.taxMaterials == true }, d, k, prices, false, null) { lines += it; form.touched() } } }) { Text("Add line") }
     }) {
         lines.forEachIndexed { i, l ->
             if (i > 0) HorizontalDivider()
@@ -315,9 +316,13 @@ private fun LinePage(l: Line, d: Document, k: Choices, prices: Boolean, hours: B
         if (!hours && k.items.isNotEmpty()) form.Pick("Item from inventory", k.itemOptions, l::itemId, none = "Not from inventory", was = k.was(Tables.item, l.itemId), onChange = { id ->
             k.items.firstOrNull { it.id == id }?.let { i ->
                 l.kind = LineKind.ITEM; l.description = listOf(i.name, i.size).filter { it.isNotBlank() }.joinToString(", "); l.unit = i.unit; l.unitCost = i.costPrice
-                l.unitPrice = if (buying || i.markupPercent != 0L) i.costPrice else i.sellPrice; l.markupPercent = if (buying) 0 else i.markupPercent; l.taxable = !buying && i.taxable && d.taxRateId != null
+                l.unitPrice = if (buying || i.markupPercent != 0L) i.costPrice else i.sellPrice; l.markupPercent = if (buying) 0 else i.markupPercent; l.taxable = i.taxable && k.taxRate(d.taxRateId)?.taxMaterials == true
             }
         })
+        // Not every state taxes labor the same as materials, so it matters which of the two this is.
+        if (!hours && l.itemId == null && !buying && l.kind in listOf(LineKind.OTHER, LineKind.LABOR, LineKind.ITEM)) form.Choice("Kind", listOf(LineKind.OTHER to "Material or other", LineKind.LABOR to "Labor"), androidx.compose.runtime.remember(l) {
+            object { var v: String get() = if (l.kind == LineKind.LABOR) LineKind.LABOR else LineKind.OTHER; set(x) { l.kind = x; if (x == LineKind.LABOR && l.unit.isBlank()) l.unit = "hr"; k.taxRate(d.taxRateId).let { l.taxable = it != null && if (x == LineKind.LABOR) it.taxLabor else it.taxMaterials } } }
+        }::v)
         form.Text("Description", l::description, lines = 2)
         Side { form.Number("Quantity", 3, { l.qty }, { l.qty = it ?: 0 }, Modifier.weight(1f), enabled = !hours, zero = true); form.Text("Unit", l::unit, Modifier.weight(1f), caps = androidx.compose.ui.text.input.KeyboardCapitalization.None) }
         if (prices) {
@@ -384,7 +389,7 @@ fun InvoiceBuilder(company: String, party: String?, orders: Set<String>, entries
             form.Number("Markup on purchases, %", 3, { p.markup }, { p.markup = it ?: 0; round++ }, Modifier.weight(1f))
         }
         Lines(form, d, lines, k, true, true, dr.timeLines.keys)
-        androidx.compose.runtime.key(d) { DocFields(form, d, k, true, true, title = true) }
+        androidx.compose.runtime.key(d) { DocFields(form, d, lines, k, true, true, title = true) }
         if (order.isNotEmpty()) form.Check("Close work orders that have nothing left to invoice", p::close)
     }
 }

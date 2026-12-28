@@ -7,7 +7,7 @@ import kotlin.uuid.Uuid
 /** How a column is stored. Whole numbers are 64-bit; yes/no is 0 or 1. */
 enum class ColType { Text, Number }
 
-class Column(val name: String, val type: ColType, val nullable: Boolean, val default: Any?) {
+class Column(val name: String, val type: ColType, val nullable: Boolean, val default: Any?, /** A yes or no, stored as 1 or 0. */ val flag: Boolean = false) {
     override fun toString() = name
 }
 
@@ -37,7 +37,7 @@ abstract class Entity(val table: TableDef<*>) {
     protected fun number(default: Long = 0) = ColumnDelegate(ColType.Number, false, default, { it as Long }, { it })
     protected fun optNumber() = ColumnDelegate(ColType.Number, true, null, { it as Long? }, { it })
     protected fun flag(default: Boolean = false) =
-        ColumnDelegate(ColType.Number, false, if (default) 1L else 0L, { it as Long != 0L }, { if (it) 1L else 0L })
+        ColumnDelegate(ColType.Number, false, if (default) 1L else 0L, { it as Long != 0L }, { if (it) 1L else 0L }, isFlag = true)
 
     override fun equals(other: Any?) = other is Entity && other.table === table && other.values == values
     override fun hashCode() = values["id"].hashCode()
@@ -50,10 +50,11 @@ class ColumnDelegate<T>(
     private val default: Any?,
     private val read: (Any?) -> T,
     private val write: (T) -> Any?,
+    private val isFlag: Boolean = false,
 ) {
     operator fun provideDelegate(entity: Entity, property: KProperty<*>): ReadWriteProperty<Entity, T> {
         val name = snake(property.name)
-        entity.table.register(Column(name, type, nullable, default))
+        entity.table.register(Column(name, type, nullable, default, isFlag))
         return object : ReadWriteProperty<Entity, T> {
             override fun getValue(thisRef: Entity, property: KProperty<*>): T = read(thisRef.values[name] ?: default)
             override fun setValue(thisRef: Entity, property: KProperty<*>, value: T) { thisRef.values[name] = write(value) }

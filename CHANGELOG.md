@@ -1,5 +1,16 @@
 # Changes
 
+## 0.2.0
+
+- Sales taxes say what they apply to: materials, labor, purchases charged on, mileage. A customer can have their own sales tax, for work in another state
+- Lines typed by hand can be marked as labor
+- An invoice keeps its tax when the percentage changes later
+- Years can be closed against changes, and unlocked to correct a mistake
+- History: everything anyone changed in a company, who did it, when, and what it was before
+- Fixed: the app's pickers still offered archived customers, items and accounts
+
+Update the server first, then the app. An older app keeps working, but doesn't know about closed years until it is updated.
+
 ## 0.1.0
 
 The first version: Android app, server with web page, and sync between them.
