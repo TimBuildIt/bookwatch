@@ -1,6 +1,7 @@
 package com.bookwatch.server
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.bookwatch.shared.domain.Units
 import com.bookwatch.shared.access.Role
 import com.bookwatch.shared.domain.Books as PhoneBooks
 import com.bookwatch.shared.domain.Documents
@@ -51,6 +52,26 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AccessTest : Bench() {
+    /** An employee doesn't see the price of a mile, so the server fills it in, for the unit they entered. */
+    @Test
+    fun anEmployeesTripGetsThePriceForItsUnit() {
+        val shop = Shop()
+        val a = shop.owner
+        a.store.save(a.store.get(Tables.company, shop.company)!!.apply { mileagePrice = 7_000 })
+        a.books.setUnits(shop.company, Units.Metric)
+        a.sync(shop.company)
+        val (e, _) = shop.hire("eddie", Role.TimeOnly.access)
+        fun trip(hoursAgo: Int, unit: String?) = Tables.timeEntry.new(shop.company) {
+            memberId = e.store.link(shop.company)!!.memberId; startAt = System.currentTimeMillis() - hoursAgo * 3_600_000L; endAt = startAt + 60_000; mileageTenths = 100
+            mileageUnit = unit ?: Units.of(e.store.get(Tables.company, shop.company)).distance
+            e.time.assign(this, null, null); e.store.save(this)
+        }
+        val now = trip(3, null); val older = trip(5, "mi")
+        e.sync(shop.company); a.sync(shop.company)
+        assertEquals("km" to 4_350L, a.store.get(Tables.timeEntry, now.id)!!.let { it.mileageUnit to it.mileagePrice })
+        assertEquals("mi" to 7_001L, a.store.get(Tables.timeEntry, older.id)!!.let { it.mileageUnit to it.mileagePrice })
+    }
+
     @Test
     fun anEmployeeOnlyGetsWhatTheyMay() {
         val shop = Shop()

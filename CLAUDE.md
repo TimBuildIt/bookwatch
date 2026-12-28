@@ -210,6 +210,14 @@ Everything above is the general direction. This part says what BookWatch is. **W
 
 - **Sales tax** is a rate plus what it applies to (materials, labor, purchases charged on, mileage), because states differ. The rate comes from the customer, otherwise the company. `Documents.taxed` decides for each line, and a person can overrule it.
 - **Cash or accrual** is a setting per company that only changes how `Reports.flows` counts. Never store anything that depends on it. Under accrual an invoice counts on its date and its payments don't count again.
+- **Units** (`Units.kt`): imperial or metric is a setting per company (`Company.units`). **Every field measured in a unit follows it**: distance and fuel today, and anything added later, such as weight (weight tickets), length, area, volume or temperature. For a new one:
+  - Add the imperial and metric unit to `Units`, with its names and its conversion. All conversions live there, in whole numbers.
+  - Store the unit beside the amount, in a column of its own (like `mileage_unit`, `fuel_unit`, `meter_unit`), whose default is the imperial unit. New records take the unit from the company's setting.
+  - Switching only affects new records. Never convert or relabel stored amounts; convert only to calculate or compare. A usual price per unit in the settings is converted when switching (`Books.setUnits`).
+  - Labels in the app, web page, prints and history take the unit's name from the record. Never write "miles", "pounds" or "gallons" into a label.
+  - Never add up amounts in different units, on an invoice either.
+  - Test both settings, a switch between them, and an older app that doesn't send the unit.
+  - The unit of an inventory item or a document line ("ea", "sheet", "ft") is typed by a person and stays as typed.
 - **Closed years** (`ClosedYears.kt`) can't be changed until someone in charge unlocks them. What belongs to a later year still works: paying an old invoice, invoicing old hours, ticking off a bank line. A new table with money, time or stock in it needs a line there.
 - **History** comes from the server's `_log`, which records every change to a company's records. Anything that writes to the server's tables must go through `Books.write`, or the change is missing from it.
 

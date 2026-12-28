@@ -3,7 +3,9 @@ package com.bookwatch.shared
 import com.bookwatch.shared.access.Access
 import com.bookwatch.shared.access.Role
 import com.bookwatch.shared.domain.BookException
+import com.bookwatch.shared.domain.Units
 import com.bookwatch.shared.domain.Books
+import com.bookwatch.shared.domain.LaborLines
 import com.bookwatch.shared.domain.TimeBook
 import com.bookwatch.shared.money.formatPrice
 import com.bookwatch.shared.money.lineAmount
@@ -121,7 +123,41 @@ class TimeAndStoreTest {
     fun mpgWaitsForAFullTank(): Unit = with(w) {
         fun fuel(miles: Long, gallons: Long, full: Boolean = true) = Tables.assetEvent.new(company) { kind = "fuel"; date = today; meter = miles * 10; qty = gallons * 1000; fullTank = full }
         val a = fuel(1000, 10); val b = fuel(1100, 5, full = false); val c = fuel(1300, 10)
-        assertEquals(mapOf(c.id to 200L), Books.mpg(listOf(c, a, b)))
+        assertEquals(mapOf(c.id to 200L), Books.economy(listOf(c, a, b), "mi", Units.Imperial))
+        // The same tank for a company that has gone metric: 300 mi on 15 gal is 11.8 L/100 km.
+        assertEquals(mapOf(c.id to 118L), Books.economy(listOf(c, a, b), "mi", Units.Metric))
+        // 500 km on 40 L, and an engine that ran 10 hours on them.
+        fun liters(at: Long, l: Long) = fuel(at, l).apply { fuelUnit = "L" }
+        val x = liters(1000, 30); val y = liters(1500, 40); val z = liters(1010, 40)
+        assertEquals(mapOf(y.id to 80L), Books.economy(listOf(x, y), "km", Units.Metric))
+        assertEquals(mapOf(y.id to 294L), Books.economy(listOf(x, y), "km", Units.Imperial))
+        assertEquals(mapOf(z.id to 40L), Books.economy(listOf(x, z), "hr", Units.Metric))
+        // Liters after gallons on the same truck still add up.
+        assertEquals(mapOf(y.id to 294L), Books.economy(listOf(fuel(1000, 30), y), "km", Units.Imperial))
+    }
+
+    @Test
+    fun switchingUnitsLeavesRecordsAlone(): Unit = with(w) {
+        store.save(store.get(Tables.company, company)!!.apply { mileagePrice = 7_000 })
+        fun trip(day: Int, tenths: Long, unit: String? = null) = Tables.timeEntry.new(company) {
+            startAt = 1_796_000_000_000 + day * 86_400_000L; endAt = startAt + 3_600_000; mileageTenths = tenths
+            mileageUnit = unit ?: Units.of(store.get(Tables.company, company)).distance; time.assign(this, customer.id, null); store.save(this)
+        }
+        val before = trip(1, 100)
+        val old = before.values.toMap()
+        books.setUnits(company, Units.Metric)
+        // 70 cents a mile is 43.5 cents a kilometer.
+        assertEquals(4_350, store.get(Tables.company, company)!!.mileagePrice)
+        val after = trip(2, 100)
+        assertEquals("km" to 4_350L, after.mileageUnit to after.mileagePrice)
+        // An older app still counts in miles; it gets the price for a mile.
+        val older = trip(3, 100, "mi")
+        assertEquals(7_001, older.mileagePrice)
+        val e = store.get(Tables.timeEntry, before.id)!!
+        assertEquals(listOf(old["mileage_tenths"], old["mileage_unit"], old["mileage_price"]), listOf(e.mileageTenths, e.mileageUnit, e.mileagePrice))
+        // On an invoice, miles and kilometers are never added together.
+        val lines = billing.draft(company, customer.id, emptyList(), null, LaborLines.Total, 0, periods).lines.filter { it.kind == "mileage" }
+        assertEquals(setOf(Triple("mi", 10_000L, 700L), Triple("km", 10_000L, 435L)), lines.map { Triple(it.unit, it.qty, it.amountCents) }.toSet())
     }
 
     @Test

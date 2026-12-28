@@ -5,6 +5,8 @@ import com.bookwatch.shared.access.Area
 import com.bookwatch.shared.access.Role
 import com.bookwatch.shared.domain.ClosedYears
 import com.bookwatch.shared.domain.Ledger
+import com.bookwatch.shared.domain.MILE
+import com.bookwatch.shared.domain.Units
 import com.bookwatch.shared.schema.ColType
 import com.bookwatch.shared.schema.TableDef
 import com.bookwatch.shared.schema.Tables
@@ -163,7 +165,10 @@ class Books(private val db: Db) {
             val company = lookup.get("company", seat.companyId)
             val rate = (order?.get("rate_id") ?: party?.let { lookup.get("party", it) }?.get("rate_id") ?: company?.get("rate_id")) as String?
             val r = rate?.let { lookup.get("rate", it) }
-            return mapOf("billable" to 1L, "mileage_price" to (company?.get("mileage_price") ?: 0L)) + if (r == null) emptyMap() else mapOf(
+            // An older app, or one that hadn't heard of a switch yet, may count in the other unit.
+            val usual = if (company?.get("units") == Units.Metric.key) Units.Metric else Units.Imperial
+            val mileage = Units.price(company?.get("mileage_price") as Long? ?: 0L, usual.distance, new["mileage_unit"] as String? ?: MILE)
+            return mapOf("billable" to 1L, "mileage_price" to mileage) + if (r == null) emptyMap() else mapOf(
                 "rate_id" to rate, "rate_cents" to r["hourly_cents"], "overtime_daily_minutes" to r["overtime_daily_minutes"],
                 "overtime_weekly_minutes" to r["overtime_weekly_minutes"], "overtime_percent" to r["overtime_percent"],
             )

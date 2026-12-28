@@ -51,7 +51,7 @@ object History {
     private val LABELS = mapOf(
         "party_id" to "Customer or supplier", "start_at" to "Start", "end_at" to "End", "qty" to "Quantity", "amount_cents" to "Amount", "memo" to "Memo", "pay_cents" to "Pay an hour", "hourly_cents" to "Per hour",
         "access" to "Permissions", "active" to "Has access", "tax_materials" to "Taxes materials", "tax_labor" to "Taxes labor", "tax_purchases" to "Taxes purchases charged on", "tax_mileage" to "Taxes mileage",
-        "txn_id" to "Money", "source_txn_id" to "Purchase", "source_id" to "Made from", "taxable" to "Taxed", "locked_cents" to "Invoiced amount", "due_on" to "Due", "tenths" to "Miles", "mileage_tenths" to "Miles",
+        "txn_id" to "Money", "source_txn_id" to "Purchase", "source_id" to "Made from", "taxable" to "Taxed", "locked_cents" to "Invoiced amount", "due_on" to "Due", "tenths" to "Distance", "mileage_tenths" to "Distance", "mileage_unit" to "Distance in", "mileage_price" to "Price per mile or kilometer",
     )
 
     /** What a record is called, from the record itself. */

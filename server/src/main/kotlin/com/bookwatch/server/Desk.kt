@@ -11,6 +11,7 @@ import com.bookwatch.shared.domain.LaborLines
 import com.bookwatch.shared.domain.Reminders
 import com.bookwatch.shared.domain.Reports
 import com.bookwatch.shared.domain.TimeBook
+import com.bookwatch.shared.domain.Units
 import com.bookwatch.shared.domain.closeYear
 import com.bookwatch.shared.domain.recalculate
 import com.bookwatch.shared.access.Area
@@ -269,6 +270,13 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
             obj("tax_rate_id" to d.taxRateId, "tax_percent" to d.taxPercent, "due_on" to d.dueOn, "taxable" to lines.associate { it.id to if (it.taxable) 1 else 0 }) to false
         }
         "accounting" -> any(Accounting.entries.map { mapOf("key" to it.key, "label" to it.label, "hint" to it.hint, "warning" to Accounting.warning(it)) }) to false
+        "units" -> need(Tables.company, q.str("company")).let { c -> any(Units.entries.map { mapOf("key" to it.key, "label" to it.label, "hint" to it.hint, "warning" to it.warning(c)) }) to false }
+        "setUnits" -> {
+            val c = need(Tables.company, q.str("company"))
+            if (store.link(c.id)?.accessRules()?.edit(Area.Admin) != true) throw Refused(403, "You don't have permission to change company settings.")
+            books.setUnits(c.id, Units.entries.firstOrNull { it.key == q.str("units") } ?: throw Refused(400, "Unknown units."))
+            JsonObject(emptyMap()) to true
+        }
         "closeYear" -> {
             val c = need(Tables.company, q.str("company"))
             if (store.link(c.id)?.accessRules()?.edit(Area.Admin) != true) throw Refused(403, "You don't have permission to change company settings.")
@@ -366,7 +374,8 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
             val a = need(Tables.asset, q.str("id"))
             val events = books.events(a.id)
             obj(
-                "asset" to a, "events" to out(events), "mpg" to Ledgers.mpg(events), "meter" to Ledgers.currentMeter(events),
+                "asset" to a, "events" to out(events), "economy" to Ledgers.economy(events, a.meterUnit, Units.of(store.get(Tables.company, a.companyId))),
+                "economyUnit" to Ledgers.economyUnit(a.meterUnit, Units.of(store.get(Tables.company, a.companyId))), "meter" to Ledgers.currentMeter(events),
                 "plans" to store.list(Tables.servicePlan, "asset_id = ?", listOf(a.id)).map { p -> Reminders.nextService(p).let { (d, m) -> mapOf("plan" to p, "due_on" to d, "due_meter" to m) } },
             ) to false
         }

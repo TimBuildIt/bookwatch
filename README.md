@@ -15,7 +15,7 @@ This is version 0.1, the first one. Keep backups, and try it out before you rely
 | **Receipts** | Take a picture, share one to the app, or drop pictures and PDFs in a folder on the server or phone. BookWatch reads the store, date, total and tax; you approve it. The picture stays with the entry |
 | **Purchasing** | Suppliers, purchase order → goods receipt → purchase invoice |
 | **Inventory** | Items with sizes, weights, part numbers, price and part number per supplier, markup, stock on hand |
-| **Vehicles and assets** | Fuel and mpg, service intervals by miles or date, repairs, insurance, registration, inspection, property tax, warranties, pictures |
+| **Vehicles and assets** | Fuel and mpg (or liters per 100 km), service intervals by distance or date, repairs, insurance, registration, inspection, property tax, warranties, pictures |
 | **Projects** | Group work orders and expenses to see what something really cost |
 | **Summary** | Income, spending, profit, sales tax and hours per month and year, with charts and CSV |
 | **Companies** | Several companies on one server, several servers in one app, and what each person may see or change |

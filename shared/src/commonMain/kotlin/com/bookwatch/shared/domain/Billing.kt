@@ -180,13 +180,13 @@ class Billing(private val store: Store, private val documents: Documents, privat
             line("Labor", list.fold(Duration.ZERO) { t, p -> t + p.worked } - overtime, rate)
             line("Overtime", overtime, roundDiv(rate * (list.first().entry.overtime?.percent ?: 100), 100))
         }
-        entries.filter { it.mileageTenths > 0 }.groupBy { it.mileagePrice }.forEach { (price, list) ->
+        entries.filter { it.mileageTenths > 0 }.groupBy { it.mileagePrice to it.mileageUnit }.forEach { (key, list) ->
             out += Tables.line.new(company) {
                 kind = LineKind.MILEAGE
                 description = "Mileage"
                 qty = list.sumOf { it.mileageTenths } * 100
-                unit = "mi"
-                unitPrice = price
+                unit = key.second
+                unitPrice = key.first
                 recalculate()
             } to list.map { it.id }
         }

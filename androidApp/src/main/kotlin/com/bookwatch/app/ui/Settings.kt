@@ -239,7 +239,7 @@ private fun CompanyPage(id: String) {
                 Section("Hourly rates", action = { if (e) TextButton({ nav.open { RatePage(null, id) } }) { Text("Add") } }) { a.rates.forEach { r -> ListRow(r.name, r.overtimeDailyMinutes?.let { "Overtime after ${it / 60.0} h a day" }.orEmpty(), "${co.cash(id, r.hourlyCents)}/h", modifier = if (e) Modifier.clickable { nav.open { RatePage(r.id, id) } } else Modifier) }; if (a.rates.isEmpty()) Note("None yet.") }
                 Section("Sales taxes", action = { if (e) TextButton({ nav.open { TaxPage(null, id) } }) { Text("Add") } }) { a.taxes.forEach { r -> ListRow(r.name, listOfNotNull("materials".takeIf { r.taxMaterials }, "labor".takeIf { r.taxLabor }, "purchases charged on".takeIf { r.taxPurchases }, "mileage".takeIf { r.taxMileage }).joinToString(", ").ifEmpty { "nothing" }.let { "On $it" }, formatPercent(r.percent), modifier = if (e) Modifier.clickable { nav.open { TaxPage(r.id, id) } } else Modifier) }; if (a.taxes.isEmpty()) Note("None yet.") }
             }
-            if (a.rules.edit(Area.Admin)) { AccountingSection(a.c); YearsSection(a.c) }
+            if (a.rules.edit(Area.Admin)) { UnitsSection(a.c); AccountingSection(a.c); YearsSection(a.c) }
             if (a.rules.view(Area.Admin)) Section("History", action = { if (a.server != null) TextButton({ nav.open { HistoryPage(id) } }) { Text("Show") } }) {
                 Note(if (a.server != null) "Everything anyone has changed in this company: who, when, and what it was before." else "The server keeps track of who changed what. This company is only on this phone, so it has no history.")
             }
@@ -282,7 +282,7 @@ private fun CompanyEdit(id: String) {
         Side { f.Text("Phone", c::phone, Modifier.weight(1f), type = KeyboardType.Phone); f.Text("Email", c::email, Modifier.weight(1f), type = KeyboardType.Email) }
         Side { f.Pick("Usual hourly rate", k.rates, c::rateId, Modifier.weight(1f)); f.Pick("Usual sales tax", k.taxes, c::taxRateId, Modifier.weight(1f)) }
         f.Pick("Usual account", k.accounts, c::moneyAccountId)
-        Side { f.Number("Days to pay", 0, c::dueDays, Modifier.weight(1f)); f.Number("Per mile", 4, c::mileagePrice, Modifier.weight(1f)); f.Text("Currency", c::currency, Modifier.weight(0.7f)) }
+        Side { f.Number("Days to pay", 0, c::dueDays, Modifier.weight(1f)); f.Number("Per ${Units.one(Units.of(c).distance)}", 4, c::mileagePrice, Modifier.weight(1f)); f.Text("Currency", c::currency, Modifier.weight(0.7f)) }
         f.Number("Usual markup on purchases, %", 3, c::defaultMarkupPercent); f.Text("Printed at the bottom of quotes", c::quoteTerms, lines = 2); f.Text("Printed at the bottom of invoices", c::invoiceTerms, lines = 2)
         FilesSection("company", id, id)
         if (logos.orEmpty().isNotEmpty()) f.Pick("Logo on quotes and invoices", logos.orEmpty(), c::logoId, none = "No logo") else Note("Add a picture above to use it as the logo.")
@@ -303,6 +303,19 @@ private fun TaxPage(id: String?, company: String) = RowPage(Tables.taxRate, id, 
     Note("What it applies to. That differs from state to state.", Modifier.padding(top = 8.dp))
     f.Check("Materials", r::taxMaterials); f.Check("Labor", r::taxLabor); f.Check("Purchases charged on", r::taxPurchases); f.Check("Mileage", r::taxMileage)
     Note("Every line of a quote or invoice can still be changed by hand. Existing documents stay as they are.")
+}
+
+/** Imperial or metric. It belongs to the company, because prices per mile and invoices have to agree for everyone in it. */
+@Composable
+private fun UnitsSection(c: Company) {
+    val core = LocalCore.current; var asking by remember { mutableStateOf<Units?>(null) }; val now = Units.of(c)
+    Section("Units") {
+        Setting("Distance and fuel", Units.entries.map { it to it.label }, now) { if (it != now) asking = it }
+        Note(now.hint)
+    }
+    asking?.let { to ->
+        ConfirmDeleteDialog("Switch to ${to.label.lowercase()} units?", to.warning(c), { asking = null; core.act({ core.say("${to.label} units are on.") }) { core.books.setUnits(c.id, to) } }, { asking = null }, "Switch")
+    }
 }
 
 /** Cash or accrual, with a warning before it changes. */

@@ -30,6 +30,7 @@ import com.bookwatch.app.Core
 import com.bookwatch.app.ui.kit.LocalCore
 import com.bookwatch.app.ui.kit.Note
 import com.bookwatch.app.ui.kit.PickerOption
+import com.bookwatch.shared.domain.Units
 import com.bookwatch.shared.access.Area
 import com.bookwatch.shared.money.formatMoney
 import com.bookwatch.shared.schema.Asset
@@ -59,6 +60,7 @@ class Companies(val list: List<Company>) {
     fun name(id: String) = byId[id]?.name?.ifBlank { null } ?: "Company"
     fun cash(id: String, cents: Long) = formatMoney(cents, byId[id]?.currency ?: "$")
     fun sign(id: String) = byId[id]?.currency ?: "$"
+    fun units(id: String) = Units.of(byId[id])
     /** For sums over companies. */
     fun cash(cents: Long) = formatMoney(cents, list.map { it.currency }.distinct().singleOrNull() ?: "$")
     /** [text] with the company's name after it, when there is more than one. */

@@ -60,7 +60,7 @@ import kotlinx.serialization.KSerializer
 import org.slf4j.LoggerFactory
 import java.io.File
 
-const val VERSION = "0.2.0"
+const val VERSION = "0.3.0"
 private const val MAX_JSON = 32L * 1024 * 1024
 private val log = LoggerFactory.getLogger("bookwatch")
 

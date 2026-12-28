@@ -45,7 +45,12 @@ class TimeBook(private val store: Store, private val now: () -> Long = { Clock.S
         entry.partyId = order?.partyId ?: partyId
         entry.projectId = order?.projectId ?: projectId
         setRate(entry, rateId ?: rateFor(entry.companyId, entry.partyId, order))
-        if (entry.mileagePrice == 0L) entry.mileagePrice = store.get(Tables.company, entry.companyId)?.mileagePrice ?: 0
+        if (entry.mileagePrice == 0L) {
+            val company = store.get(Tables.company, entry.companyId)
+            val usual = Units.of(company).distance
+            if (entry.mileageTenths == 0L) entry.mileageUnit = usual
+            entry.mileagePrice = Units.price(company?.mileagePrice ?: 0, usual, entry.mileageUnit)
+        }
     }
 
     fun setRate(entry: TimeEntry, rateId: String?) {
@@ -149,6 +154,8 @@ class TimeBook(private val store: Store, private val now: () -> Long = { Clock.S
         copy.endAt = end
         copy.breakMinutes = breaks
         copy.mileageTenths = e.mileageTenths
+        copy.mileagePrice = Units.price(copy.mileagePrice, copy.mileageUnit, e.mileageUnit)
+        copy.mileageUnit = e.mileageUnit
         copy.mirrorOf = e.id
         copy.mirrorCompany = from
         copy.note = listOfNotNull(store.get(Tables.document, e.workOrderId)?.title?.takeIf { it.isNotBlank() }, e.note.takeIf { it.isNotBlank() }).joinToString(": ")

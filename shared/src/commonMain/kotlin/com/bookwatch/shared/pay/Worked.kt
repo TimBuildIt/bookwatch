@@ -52,10 +52,10 @@ data class Worked(
     /** Null when the entry has no rate snapshot (no rate chosen). */
     val overtime: Overtime? = null,
     val lockedAmountCents: Long? = null,
-    /** Miles driven, in tenths of a mile. */
+    /** The way driven, in tenths of a mile or kilometer. */
     val mileageTenths: Int = 0,
 
-    /** What a mile was billed at when the entry was made (ten-thousandths of a dollar). */
+    /** What a mile or kilometer was billed at when the entry was made (ten-thousandths of a dollar). */
     val mileagePrice: Long = 0,
 ) {
     /** What the miles are worth, or null without miles or a mileage rate. */

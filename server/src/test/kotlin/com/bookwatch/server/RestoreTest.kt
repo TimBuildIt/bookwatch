@@ -35,7 +35,7 @@ class RestoreTest : Bench() {
         val state = Tables.taxRate.new(shop.company) { name = "State"; percent = 6000 }
         shop.owner.store.save(state); shop.owner.sync(shop.company)
         shop.server.first.db.tx { c ->
-            listOf("company" to "closed_years", "party" to "tax_rate_id", "tax_rate" to "tax_materials", "tax_rate" to "tax_labor", "tax_rate" to "tax_purchases", "tax_rate" to "tax_mileage")
+            listOf("company" to "units", "company" to "accounting", "time_entry" to "mileage_unit", "asset_event" to "fuel_unit", "company" to "closed_years", "party" to "tax_rate_id", "tax_rate" to "tax_materials", "tax_rate" to "tax_labor", "tax_rate" to "tax_purchases", "tax_rate" to "tax_mileage")
                 .forEach { (table, column) -> c.run("ALTER TABLE $table DROP COLUMN $column") }
         }
         val (_, url) = start(backup = shop.server.first.backup())

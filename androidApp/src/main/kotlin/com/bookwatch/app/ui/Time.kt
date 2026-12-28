@@ -61,6 +61,7 @@ import com.bookwatch.app.ui.kit.rememberPeriodFling
 import com.bookwatch.app.ui.theme.StatusColors
 import com.bookwatch.shared.access.Area
 import com.bookwatch.shared.domain.BookException
+import com.bookwatch.shared.domain.Units
 import com.bookwatch.shared.pay.BillingStatus
 import com.bookwatch.shared.pay.Timesheet
 import com.bookwatch.shared.pay.Worked
@@ -237,6 +238,7 @@ fun EditTime(id: String?, company: String, on: String? = null) {
     val loaded = once(id) { c ->
         val e = id?.let { c.store.get(Tables.timeEntry, it) } ?: Tables.timeEntry.new(company) {
             memberId = c.store.link(company)?.memberId
+            mileageUnit = Units.of(c.store.get(Tables.company, company)).distance
             val d = on?.let(LocalDate::parse) ?: local(System.currentTimeMillis()).date
             startAt = d.atTime(LocalTime(8, 0)).toInstant(zone).toEpochMilliseconds(); endAt = d.atTime(LocalTime(16, 0)).toInstant(zone).toEpochMilliseconds()
         }
@@ -298,7 +300,7 @@ fun EditTime(id: String?, company: String, on: String? = null) {
         if (rules.edit(Area.Time) && k.members.size > 1) form.Pick("Who", k.members, e::memberId, none = null, was = k.was(Tables.member, e.memberId))
         form.Text("What was done", e::note, lines = 2)
         Side {
-            form.Number("Miles driven", 1, e::mileageTenths, Modifier.weight(1f))
+            form.Number("${Units.many(e.mileageUnit).replaceFirstChar(Char::uppercase)} driven", 1, e::mileageTenths, Modifier.weight(1f))
             if (rules.view(Area.Sales)) form.Check("To be billed", e::billable, Modifier.weight(1f))
         }
         if (e.mirrorCompany.isNotBlank()) Note("A copy of time worked for ${e.mirrorCompany}.")

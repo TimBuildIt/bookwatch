@@ -1,5 +1,11 @@
 # Changes
 
+## 0.3.0
+
+- Imperial or metric units for each company: miles and gallons, or kilometers and liters. What is already recorded keeps the units it was entered in
+
+Update the server first, then the app.
+
 ## 0.2.0
 
 - Sales taxes say what they apply to: materials, labor, purchases charged on, mileage. A customer can have their own sales tax, for work in another state

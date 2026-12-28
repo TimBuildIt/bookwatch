@@ -25,7 +25,9 @@ class Company(t: TableDef<Company>) : Entity(t) {
     var taxRateId by optText()
     var rateId by optText()
     var moneyAccountId by optText()
-    /** Ten-thousandths of a dollar per mile. */
+    /** "imperial" or "metric": what new trips, fuel and vehicles are measured in. See domain/Units. */
+    var units by text("imperial")
+    /** Ten-thousandths of a dollar per mile, or per kilometer when [units] is metric. */
     var mileagePrice by number()
     var defaultMarkupPercent by number()
     var personal by flag()
@@ -179,8 +181,10 @@ class TimeEntry(t: TableDef<TimeEntry>) : Entity(t) {
     var overtimeDailyMinutes by optNumber()
     var overtimeWeeklyMinutes by optNumber()
     var overtimePercent by optNumber()
-    /** Tenths of a mile. */
+    /** Tenths of a [mileageUnit]. */
     var mileageTenths by number()
+    /** "mi" or "km"; [mileagePrice] is for one of these. */
+    var mileageUnit by text("mi")
     var mileagePrice by number()
     var invoiceId by optText()
     /** The invoice line it is part of, so removing the line frees the time again. */
@@ -337,10 +341,12 @@ class AssetEvent(t: TableDef<AssetEvent>) : Entity(t) {
     var kind by text()
     var date by text()
     var description by text()
-    /** Tenths of a mile or hour. */
+    /** Tenths of the asset's meterUnit. */
     var meter by optNumber()
-    /** Fuel, thousandths of a gallon. */
+    /** Fuel, thousandths of a [fuelUnit]. */
     var qty by number()
+    /** "gal" or "L". */
+    var fuelUnit by text("gal")
     var fullTank by flag(true)
     var costCents by number()
     var txnId by optText()

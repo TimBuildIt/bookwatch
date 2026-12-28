@@ -193,7 +193,7 @@ fun AssetsPage() = ListScreen("Vehicles and assets") {
 }
 
 @Composable
-private fun AssetEdit(id: String?, company: String) = RowPage(Tables.asset, id, company, "Asset", { it.meterUnit = "mi" }, { it.name.isNotBlank() }, inUse = { c, a -> used(c, a.id, Tables.assetEvent to "asset_id", Tables.txn to "asset_id") }, onDeleted = {}) { f, a, _ ->
+private fun AssetEdit(id: String?, company: String, usual: String = LocalCompanies.current.units(company).distance) = RowPage(Tables.asset, id, company, "Asset", { it.meterUnit = usual }, { it.name.isNotBlank() }, inUse = { c, a -> used(c, a.id, Tables.assetEvent to "asset_id", Tables.txn to "asset_id") }, onDeleted = {}) { f, a, _ ->
     val vehicle = a.category == "vehicle" || a.category == "trailer"
     f.Text("Name", a::name); f.Choice("Kind", ASSETS, a::category)
     if (a.category != "property") { Side { f.Text("Make", a::make, Modifier.weight(1f)); f.Text("Model", a::model, Modifier.weight(1f)); f.Text("Year", a::year, Modifier.weight(0.7f), type = KeyboardType.Number) }; f.Text(if (vehicle) "VIN" else "Serial number", a::serial, caps = KeyboardCapitalization.Characters) }
@@ -209,18 +209,18 @@ private fun meter(v: Long?, unit: String) = v?.let { "%,d".format(it / 10) + (if
 @Composable
 fun AssetPage(id: String) {
     val nav = LocalNav.current; val co = LocalCompanies.current
-    class All(val a: Asset, val events: List<AssetEvent>, val plans: List<ServicePlan>, val mpg: Map<String, Long>, val at: Long?, val edit: Boolean, val with: Map<String, String>)
+    class All(val a: Asset, val events: List<AssetEvent>, val plans: List<ServicePlan>, val economy: Map<String, Long>, val units: Units, val at: Long?, val edit: Boolean, val with: Map<String, String>)
     val all by load("asset", "asset_event", "service_plan", "party", key = id) { c ->
-        val a = c.store.get(Tables.asset, id)!!; val e = c.books.events(id)
-        All(a, e, c.store.list(Tables.servicePlan, "asset_id = ?", listOf(id)), Books.mpg(e), Books.currentMeter(e), c.can(a.companyId, Area.Assets), e.mapNotNull { it.partyId }.distinct().associateWith { c.store.get(Tables.party, it)?.name.orEmpty() })
+        val a = c.store.get(Tables.asset, id)!!; val e = c.books.events(id); val units = Units.of(c.store.get(Tables.company, a.companyId))
+        All(a, e, c.store.list(Tables.servicePlan, "asset_id = ?", listOf(id)), Books.economy(e, a.meterUnit, units), units, Books.currentMeter(e), c.can(a.companyId, Area.Assets), e.mapNotNull { it.partyId }.distinct().associateWith { c.store.get(Tables.party, it)?.name.orEmpty() })
     }
-    val f = all ?: return Loading(); val a = f.a; val c = a.companyId; val unit = a.meterUnit; val today = todayIso(); val per = if (unit == "mi") "mpg" else "$unit/gal"
+    val f = all ?: return Loading(); val a = f.a; val c = a.companyId; val unit = a.meterUnit; val today = todayIso(); val per = Books.economyUnit(unit, f.units)
     PlainPage(a.name, actions = { if (f.edit) TextButton({ nav.open { AssetEdit(id, c) } }) { Text("Edit") } }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
             Note(co.with(c, listOf(a.year, a.make, a.model).filter { it.isNotBlank() }.joinToString(" "), a.plate, a.serial, a.location))
-            val mpg = f.mpg.values.toList()
+            val economy = f.economy.values.toList()
             Tiles(
-                f.at?.let { Tile(meter(it, unit), "Meter") }, mpg.lastOrNull()?.let { Tile("${it / 10}.${it % 10}", "Last $per") }, if (mpg.isEmpty()) null else (mpg.sum() / mpg.size).let { Tile("${it / 10}.${it % 10}", "Average $per") },
+                f.at?.let { Tile(meter(it, unit), "Meter") }, economy.lastOrNull()?.let { Tile("${it / 10}.${it % 10}", "Last $per") }, if (economy.isEmpty()) null else roundDiv(economy.sum(), economy.size.toLong()).let { Tile("${it / 10}.${it % 10}", "Average $per") },
                 Tile(co.cash(c, f.events.filter { it.date.startsWith(today.take(4)) }.sumOf { it.costCents }), "Spent this year"), modifier = Modifier.padding(vertical = 6.dp),
             )
             if (f.edit) Section("Add") { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { EventKind.ALL.filter { it != EventKind.FUEL || unit.isNotEmpty() }.forEach { kind -> BigButton(Books.eventLabel(kind), if (kind == EventKind.FUEL) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary) { nav.open { EventPage(null, id, c, kind) } } } } }
@@ -229,13 +229,13 @@ fun AssetPage(id: String) {
                     val (on, at) = Reminders.nextService(p); val late = on != null && on < today || at != null && (f.at ?: 0) >= at
                     ListRow(p.name, listOfNotNull(p.everyMeter.takeIf { it > 0 }?.let { "every ${meter(it, unit)}" }, p.everyMonths.takeIf { it > 0 }?.let { "every $it months" }).joinToString(" or "), if (late) "Due" else "", "Next " + listOfNotNull(on?.let(::day), at?.let { "at ${meter(it, unit)}" }).joinToString(" or "), if (late) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.error, if (f.edit) Modifier.clickable { nav.open { PlanPage(p.id, a) } } else Modifier)
                 }
-                if (f.plans.isEmpty()) Note("“Oil change every 5,000 miles or 6 months”: BookWatch reminds you when it's time.")
+                if (f.plans.isEmpty()) Note("“Oil change every ${if (unit == KILOMETER) "8,000 kilometers" else "5,000 miles"} or 6 months”: BookWatch reminds you when it's time.")
             }
             Section("What happened") {
                 f.events.forEachIndexed { i, e ->
                     if (i > 0) HorizontalDivider()
                     ListRow(
-                        Books.eventLabel(e.kind) + e.description.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(), listOfNotNull(f.with[e.partyId], meter(e.meter, unit), e.qty.takeIf { it > 0 }?.let { "${formatQty(it)} gal" }, f.mpg[e.id]?.let { "${it / 10}.${it % 10} $per" }, e.expiresOn?.let { "until ${day(it)}" }).filter { it.isNotBlank() }.joinToString(" · "),
+                        Books.eventLabel(e.kind) + e.description.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(), listOfNotNull(f.with[e.partyId], meter(e.meter, unit), e.qty.takeIf { it > 0 }?.let { "${formatQty(it)} ${e.fuelUnit}" }, f.economy[e.id]?.let { "${it / 10}.${it % 10} $per" }, e.expiresOn?.let { "until ${day(it)}" }).filter { it.isNotBlank() }.joinToString(" · "),
                         if (e.costCents != 0L) co.cash(c, e.costCents) else "", day(e.date), if (e.kind == EventKind.FUEL) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary, modifier = if (f.edit) Modifier.clickable { nav.open { EventPage(e.id, id, c, e.kind) } } else Modifier,
                     )
                 }
@@ -258,7 +258,7 @@ private fun EventPage(id: String?, asset: String, company: String, kind: String)
     val core = LocalCore.current; val nav = LocalNav.current; val co = LocalCompanies.current; val form = rememberForm(); val k = rememberChoices(company)
     class M(val e: AssetEvent, var account: String?, val money: Boolean, val plans: List<PickerOption>, val a: Asset, val at: Long?)
     val m = once(id ?: "new") { c ->
-        val e = id?.let { c.store.get(Tables.assetEvent, it) } ?: Tables.assetEvent.new(company) { assetId = asset; this.kind = kind; date = todayIso() }
+        val e = id?.let { c.store.get(Tables.assetEvent, it) } ?: Tables.assetEvent.new(company) { assetId = asset; this.kind = kind; date = todayIso(); fuelUnit = Units.of(c.store.get(Tables.company, company)).fuel }
         M(e, c.store.get(Tables.txn, e.txnId)?.accountId ?: c.store.get(Tables.company, company)?.moneyAccountId, c.can(company, Area.Money), c.store.list(Tables.servicePlan, "asset_id = ?", listOf(asset)).map { PickerOption(it.id, it.name) }, c.store.get(Tables.asset, asset)!!, Books.currentMeter(c.books.events(asset)))
     }
     if (k == null || m == null) return Loading()
@@ -271,7 +271,7 @@ private fun EventPage(id: String?, asset: String, company: String, kind: String)
         if (fuel && k.assets.count { it.meterUnit.isNotEmpty() } > 1 && id == null) TextButton({ nav.replace { AssetsPage() } }) { Text("Another vehicle") }
         Side { form.On("Date", e::date, Modifier.weight(1f)); if (unit.isNotEmpty()) form.Optional("Meter, $unit", 1, e::meter, Modifier.weight(1f)) }
         if (unit.isNotEmpty() && m.at != null) Note("Last known: ${meter(m.at, unit)}")
-        if (fuel) { Side { form.Number("Gallons", 3, e::qty, Modifier.weight(1f)); form.Money("Cost", e::costCents, Modifier.weight(1f)) }; if (e.qty > 0 && e.costCents > 0) Note("${formatPrice(roundDiv(e.costCents * 100_000, e.qty), co.sign(company))} a gallon"); form.Check("Filled up", e::fullTank) } else form.Money("Cost", e::costCents)
+        if (fuel) { Side { form.Number(Units.many(e.fuelUnit).replaceFirstChar(Char::uppercase), 3, e::qty, Modifier.weight(1f)); form.Money("Cost", e::costCents, Modifier.weight(1f)) }; if (e.qty > 0 && e.costCents > 0) Note("${formatPrice(roundDiv(e.costCents * 100_000, e.qty), co.sign(company))} a ${Units.one(e.fuelUnit)}"); form.Check("Filled up", e::fullTank) } else form.Money("Cost", e::costCents)
         form.Pick(if (fuel) "Station" else "With whom", k.suppliers, e::partyId, was = k.was(Tables.party, e.partyId), onAdd = if (mayAdd(company, Area.Contacts)) ({ e.partyId = k.addParty(it, false) }) else null)
         if (m.money) form.Pick("Paid from", k.accounts, m::account, was = k.was(Tables.moneyAccount, m.account))
         if (kind in listOf(EventKind.INSURANCE, EventKind.REGISTRATION, EventKind.INSPECTION, EventKind.TAX, EventKind.WARRANTY)) form.Day(if (kind == EventKind.TAX) "Next due" else "Runs out", e::expiresOn)

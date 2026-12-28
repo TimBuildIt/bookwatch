@@ -172,6 +172,14 @@ class Books(private val store: Store, private val documents: Documents, private 
         store.save(a)
     }
 
+    /** Switches what new things are measured in. The price per mile is converted; records stay as they are. */
+    fun setUnits(companyId: String, to: Units) = store.tx {
+        val c = store.get(Tables.company, companyId) ?: throw BookException("This company isn't here any more.")
+        c.mileagePrice = Units.price(c.mileagePrice, Units.of(c).distance, to.distance)
+        c.units = to.key
+        store.save(c)
+    }
+
     // ---- Vehicles, tools, buildings
 
     /** Saves something that happened to an asset and, when it cost money, the expense that goes with it. */
@@ -225,22 +233,33 @@ class Books(private val store: Store, private val documents: Documents, private 
         }
 
         /**
-         * Miles per gallon, in tenths, for each full tank: the miles since the last full tank over all the fuel put in
-         * since then. Fill-ups that weren't full count toward the next full one. Key: event id.
+         * Miles per gallon or liters per 100 km (hours per gallon or liters an hour), in tenths, for each full tank:
+         * the way since the last full tank against all the fuel put in since then. Fill-ups that weren't full count
+         * toward the next full one. Key: event id. [economyUnit] says what the numbers are.
          */
-        fun mpg(events: List<AssetEvent>): Map<String, Long> {
+        fun economy(events: List<AssetEvent>, meterUnit: String, units: Units): Map<String, Long> {
+            fun tenths(way: Long, fuel: Long): Long {
+                val d = Units.distance(way, meterUnit, units.distance)
+                return if (units == Units.Imperial) roundDiv(d * 1000, fuel) else if (d == 0L) 0 else if (meterUnit == "hr") roundDiv(fuel, d * 10) else roundDiv(fuel * 10, d)
+            }
             val out = LinkedHashMap<String, Long>()
             var lastFull: Long? = null
             var fuel = 0L
             events.filter { it.kind == EventKind.FUEL && it.meter != null && it.qty > 0 }.sortedBy { it.meter }.forEach { e ->
-                fuel += e.qty
+                fuel += Units.fuel(e.qty, e.fuelUnit, units.fuel)
                 if (e.fullTank) {
-                    lastFull?.let { start -> if (e.meter!! > start) out[e.id] = roundDiv((e.meter!! - start) * 1000, fuel) }
+                    lastFull?.let { start -> if (e.meter!! > start) out[e.id] = tenths(e.meter!! - start, fuel) }
                     lastFull = e.meter
                     fuel = 0
                 }
             }
             return out
+        }
+
+        fun economyUnit(meterUnit: String, units: Units) = when {
+            meterUnit == "hr" -> if (units == Units.Metric) "L/hr" else "hr/gal"
+            units == Units.Metric -> "L/100 km"
+            else -> "mpg"
         }
 
         fun currentMeter(events: List<AssetEvent>): Long? = events.mapNotNull { it.meter }.maxOrNull()
