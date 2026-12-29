@@ -37,6 +37,7 @@ You need something that runs Docker. BookWatch is two containers in one file: th
    services:
      bookwatch:
        image: ghcr.io/timbuildit/bookwatch:latest
+       pull_policy: always   # so that saving this again fetches the newest version
        restart: unless-stopped
        depends_on:
          db: { condition: service_healthy }
@@ -67,6 +68,10 @@ You need something that runs Docker. BookWatch is two containers in one file: th
 
 If it stays on “starting”, that log says why. Most often the two passwords differ: `DB_PASSWORD` and `POSTGRES_PASSWORD`
 must be the same. PostgreSQL only takes over its password the first time it starts, so later on correct `DB_PASSWORD`.
+
+**To update:** Apps → bookwatch → Edit → Save. Because of `pull_policy: always`, TrueNAS then fetches the newest version;
+without that line it starts the old one again. TrueNAS always shows version 1.0.0 for an app installed from YAML. The real
+version is on the web page under Settings → About BookWatch.
 
 To scan receipts from the network, share the `inbox` folder over SMB. BookWatch makes a folder in it for each company.
 
