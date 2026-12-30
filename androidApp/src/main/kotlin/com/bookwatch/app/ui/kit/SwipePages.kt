@@ -64,11 +64,20 @@ fun Modifier.swipePages(onPrevious: () -> Unit, onNext: () -> Unit): Modifier {
 fun rememberPeriodFling(pager: androidx.compose.foundation.pager.PagerState, position: Any?): androidx.compose.foundation.gestures.TargetedFlingBehavior {
     val flick = with(androidx.compose.ui.platform.LocalDensity.current) { 150.dp.toPx() } // per second
     // Remade whenever the calendar moves to a new period ([position]), which renumbers the pages.
-    return androidx.compose.runtime.remember(pager, flick, position) {
+    val fling = androidx.compose.runtime.remember(pager, flick, position) {
         object : androidx.compose.foundation.gestures.TargetedFlingBehavior {
             // Where the last glide was headed. A new swipe that cuts it short counts from there, so quick swipes
             // in a row each move one more period.
             var aimed: Int? = null
+
+            // The period the finger started on. The pager itself can't tell: once a drag is past the middle, it
+            // already counts as being on the next one, and the swipe would move two.
+            var begun: Int? = null
+
+            fun begin() {
+                begun = aimed?.takeIf { kotlin.math.abs(it - pager.currentPage) < 2 } ?: pager.currentPage
+                aimed = null
+            }
 
             override suspend fun androidx.compose.foundation.gestures.ScrollScope.performFling(
                 initialVelocity: Float,
@@ -76,7 +85,8 @@ fun rememberPeriodFling(pager: androidx.compose.foundation.pager.PagerState, pos
             ): Float {
                 val page = (pager.layoutInfo.pageSize + pager.layoutInfo.pageSpacing).toFloat()
                 if (page <= 0f) return initialVelocity
-                val start = aimed ?: pager.settledPage
+                val start = begun ?: pager.settledPage
+                begun = null
                 val pos = pager.currentPage + pager.currentPageOffsetFraction
                 val moved = pos - start
                 val target = when {
@@ -113,6 +123,10 @@ fun rememberPeriodFling(pager: androidx.compose.foundation.pager.PagerState, pos
             }
         }
     }
+    androidx.compose.runtime.LaunchedEffect(fling) {
+        pager.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) fling.begin() }
+    }
+    return fling
 }
 
 /** Animations in this context ignore the phone's animation speed setting. */

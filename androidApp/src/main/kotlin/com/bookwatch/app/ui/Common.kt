@@ -31,6 +31,7 @@ import com.bookwatch.app.ui.kit.LocalCore
 import com.bookwatch.app.ui.kit.Note
 import com.bookwatch.app.ui.kit.PickerOption
 import com.bookwatch.shared.domain.Units
+import com.bookwatch.shared.domain.label
 import com.bookwatch.shared.access.Area
 import com.bookwatch.shared.money.formatMoney
 import com.bookwatch.shared.schema.Asset
@@ -79,38 +80,46 @@ fun day(iso: String?): String = iso?.let { runCatching { Fmt.date(LocalDate.pars
 val zone: TimeZone get() = TimeZone.currentSystemDefault()
 fun local(ms: Long) = Instant.fromEpochMilliseconds(ms).toLocalDateTime(zone)
 fun clock(ms: Long) = Fmt.time(local(ms).time)
-fun title(d: Document?) = d?.let { "${it.number} ${it.title}".trim() }
+fun title(d: Document?, party: String? = null) = d?.label(party)
 
 /** What the pickers of a form offer: this company's own things, without archived ones. */
 class Choices(private val store: Store, val company: String) {
     private fun <E : Entity> live(t: TableDef<E>) = store.of(t, listOf(company)).filter { it.values["archived"] != 1L }
     var parties: List<Party> = live(Tables.party).sortedBy { it.name.lowercase() }
-    val customers get() = parties.filter { it.isCustomer }.map { PickerOption(it.id, it.name) }
-    val suppliers get() = parties.filter { it.isSupplier }.map { PickerOption(it.id, it.name) }
+    /** Everyone can be picked for everything; those who already are a customer (or supplier) come first. */
+    val customers get() = parties.sortedBy { !it.isCustomer }.map { PickerOption(it.id, it.name) }
+    val suppliers get() = parties.sortedBy { !it.isSupplier }.map { PickerOption(it.id, it.name) }
+    fun name(party: String?) = parties.firstOrNull { it.id == party }?.name ?: was(Tables.party, party)
     val anyone get() = parties.map { PickerOption(it.id, it.name) }
     val orders: List<Document> = store.of(Tables.document, listOf(company), "type = '${DocType.WORK_ORDER}' AND status NOT IN ('invoiced', 'cancelled', 'done')", order = "number DESC")
-    val orderOptions = orders.map { o -> PickerOption(o.id, listOfNotNull(title(o), store.get(Tables.party, o.partyId)?.name).joinToString(" · ")) }
+    val orderOptions = orders.map { o -> PickerOption(o.id, o.label(store.get(Tables.party, o.partyId)?.name)) }
     var projects = named(Tables.project)
     val accounts = named(Tables.moneyAccount)
     var categories = live(Tables.category).sortedBy { it.name.lowercase() }
-    val assets: List<Asset> = live(Tables.asset).sortedBy { it.name.lowercase() }
-    val assetOptions = assets.map { PickerOption(it.id, it.name) }
-    val items: List<Item> = live(Tables.item).sortedBy { it.name.lowercase() }
-    val itemOptions = items.map { PickerOption(it.id, listOf(it.name, it.size, it.partNumber).filter(String::isNotBlank).joinToString(" · ")) }
+    var assets: List<Asset> = live(Tables.asset).sortedBy { it.name.lowercase() }
+    val assetOptions get() = assetsFor(null)
+    /** Vehicles and assets with the ones of [owner] first, then ours, then everybody else's. */
+    fun assetsFor(owner: String?) = assets.sortedBy { if (it.partyId != null && it.partyId == owner) 0 else if (it.partyId == null) 1 else 2 }
+        .map { a -> PickerOption(a.id, listOfNotNull(a.name, a.plate.takeIf { it.isNotBlank() && it !in a.name }, name(a.partyId)).joinToString(" · ")) }
+    var items: List<Item> = live(Tables.item).sortedBy { it.name.lowercase() }
+    val itemOptions get() = items.map { PickerOption(it.id, listOf(it.name, it.size, it.partNumber).filter(String::isNotBlank).joinToString(" · ")) }
     val rates = named(Tables.rate)
     val taxes = named(Tables.taxRate)
     fun taxRate(id: String?): TaxRate? = store.get(Tables.taxRate, id)
     val members = store.of(Tables.member, listOf(company), "active = 1").map { PickerOption(it.id, it.name) }
     val own: Company? = store.get(Tables.company, company)
+    val distance = Units.of(own).distance
     fun categoryOptions(income: Boolean) = categories.filter { it.income == income }.map { PickerOption(it.id, it.name) }
 
     private fun <E : Entity> named(t: TableDef<E>) = live(t).map { PickerOption(it.id, it.values["name"] as? String ?: "") }.sortedBy { it.label.lowercase() }
 
     /** The name of something that is archived or deleted by now, so it still shows where it was used. */
-    fun was(t: TableDef<*>, id: String?): String? = store.get(t, id)?.let { (it.values["name"] ?: it.values["number"]) as? String }
+    fun was(t: TableDef<*>, id: String?): String? = store.get(t, id)?.let { if (it is Document) it.label(null) else it.values["name"] as? String }
 
     // Adding from inside a picker, by name alone; the rest can be filled in later.
-    fun addParty(name: String, customer: Boolean): String = Tables.party.new(company) { this.name = name.trim(); isCustomer = customer; isSupplier = !customer }.let { store.save(it); parties = parties + it; it.id }
+    fun addAsset(name: String, owner: String?): String = Tables.asset.new(company) { this.name = name.trim(); partyId = owner; meterUnit = Units.of(own).distance }.let { store.save(it); assets = assets + it; it.id }
+    fun addItem(name: String, part: String, cost: Long): String = Tables.item.new(company) { this.name = name.trim(); partNumber = part; costPrice = cost; unit = "ea" }.let { store.save(it); items = items + it; it.id }
+    fun addParty(name: String): String = Tables.party.new(company) { this.name = name.trim() }.let { store.save(it); parties = parties + it; it.id }
     fun addProject(name: String, party: String?): String = Tables.project.new(company) { this.name = name.trim(); partyId = party }.let { store.save(it); projects = projects + PickerOption(it.id, it.name); it.id }
     fun addCategory(name: String, income: Boolean): String = Tables.category.new(company) { this.name = name.trim(); this.income = income }.let { store.save(it); categories = categories + it; it.id }
 }

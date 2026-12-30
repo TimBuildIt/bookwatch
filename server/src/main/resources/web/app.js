@@ -123,7 +123,8 @@ export function field(f, row, changed = () => {}) {
     input = el('input', { type: 'datetime-local', value: t ? `${isoDay(t)}T${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}` : '', onchange: () => set(input.value ? new Date(input.value).getTime() : null) });
   } else if (f.type === 'select' || f.type === 'pick') {
     const fill = () => {
-      const o = f.options().map(([v, t]) => el('option', { value: v, textContent: t }));
+      const groups = new Map(), o = [];
+      f.options().forEach(([v, t, g]) => { const one = el('option', { value: v, textContent: t }); if (!g) o.push(one); else { if (!groups.has(g)) { groups.set(g, el('optgroup', { label: g })); o.push(groups.get(g)); } groups.get(g).append(one); } });
       if (f.type === 'pick') o.unshift(el('option', { value: '', textContent: f.none || '—' }));
       input.replaceChildren(...o); input.value = row[f.k] ?? '';
       // A finished or archived choice isn't offered any more, but what is chosen stays visible.
@@ -133,6 +134,8 @@ export function field(f, row, changed = () => {}) {
     fill();
     if (f.add) {
       const plus = el('button', { type: 'button', textContent: '+', title: 'Add new', onclick: async () => { const r = await f.add(); if (r) { row[f.k] = r.id; fill(); changed(f.k); } } });
+      input.setAttribute('aria-label', f.label);
+      if (f.bare) return el('div.with', {}, input, plus);
       return el('label.f' + (f.wide ? '.wide' : ''), {}, f.label, el('div.with', {}, input, plus));
     }
   } else if (UNITS[f.type]) {
@@ -181,38 +184,96 @@ export const editRow = (table, title, list, row) => dialog(row.id ? title : 'New
   save: (r) => change('save', { table, row: r }), remove: row.id ? () => change('delete', { table, id: row.id }) : undefined,
 });
 
-// ---- Lists: search, filters that only offer what occurs, sorting by heading.
+// ---- Lists: search, filters that only offer what occurs, a sort box, and checkboxes when something can be done with several rows.
 const views = {};
-export function table(id, data, cols, { open, filters = [], total, tools = [] } = {}) {
+document.addEventListener('pointerdown', (e) => document.querySelectorAll('details.menu[open]').forEach((d) => { if (!d.contains(e.target)) d.open = false; }));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('details.menu[open]').forEach((d) => { d.open = false; }); });
+/** Opens a list with one filter already set. */
+export function preset(id, filter, key) { views[id] = { q: '', sort: null, desc: false, pick: { [filter]: new Set([key]) }, from: '', to: '' }; }
+const listOf = (x) => (Array.isArray(x) ? x : [x]).filter((k) => k !== null && k !== undefined && k !== '');
+
+/**
+ * [filters] are { name, get, label, short }: get gives a row's key or several, label its name. [actions] are { label, cls, run(rows) }
+ * for the picked rows, [remove] deletes them from that table. [can] says which rows may be picked.
+ */
+export function table(id, data, cols, { open, filters = [], total, tools = [], actions = [], title, remove, can: may = () => true } = {}) {
   const v = (views[id] ||= { q: '', sort: null, desc: false, pick: {}, from: '', to: '' });
-  const body = el('tbody'), foot = el('tfoot'), head = el('tr'), bar = el('div.tools');
-  const dated = cols.find((c) => c.date);
+  const body = el('tbody'), foot = el('tfoot'), head = el('tr'), bar = el('div.tools'), picks = el('div.tools.picked'), picked = new Set();
+  const many = actions.length > 0 || !!remove, dated = cols.find((c) => c.date), wide = cols.length + (many ? 1 : 0);
+  let shown = [], last = null;
+  const key = (r) => r.id || r.row?.id;
   const matches = (r, upTo = filters.length) => {
     if (v.q && !cols.some((c) => String(c.text ? c.text(r) : c.get(r) ?? '').toLowerCase().includes(v.q.toLowerCase()))) return false;
     if (dated && ((v.from && (dated.get(r) || '') < v.from) || (v.to && (dated.get(r) || '9') > v.to))) return false;
-    return filters.slice(0, upTo).every((f) => !v.pick[f.name] || f.get(r) === v.pick[f.name]);
+    return filters.slice(0, upTo).every((f) => { const want = v.pick[f.name]; return !want?.size || listOf(f.get(r)).some((k) => want.has(k)); });
   };
-  function draw() {
-    const shown = data.filter((r) => matches(r));
-    const c = v.sort === null ? cols.find((x) => x.first) : cols[v.sort];
-    if (c) { const desc = v.sort === null ? c.first === 'desc' : v.desc; shown.sort((a, b) => { const x = c.get(a) ?? '', y = c.get(b) ?? ''; return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })) * (desc ? -1 : 1); }); }
-    body.replaceChildren(...shown.slice(0, 500).map((r) => el(open ? 'tr.open' : 'tr', open ? { tabIndex: 0, onclick: () => open(r), onkeydown: (e) => { if (e.key === 'Enter') open(r); } } : {}, cols.map((k) => el(k.num ? 'td.num' : 'td', {}, k.show ? k.show(r) : String(k.get(r) ?? ''))))));
-    if (!shown.length) body.append(el('tr', {}, el('td.dim', { colSpan: cols.length, textContent: data.length ? 'Nothing matches.' : 'Nothing here yet.' })));
-    foot.replaceChildren(...(shown.length > 500 ? [el('tr', {}, el('td.dim', { colSpan: cols.length, textContent: `Showing 500 of ${shown.length}. Search or filter to see the rest.` }))] : []), ...(total && shown.length ? [el('tr', {}, el('td', { colSpan: cols.length - 1, textContent: `${shown.length} shown` }), el('td.num', { textContent: total(shown) }))] : []));
-    head.replaceChildren(...cols.map((k, i) => el((k.num ? 'th.num' : 'th') + '.sort', { textContent: k.name + (v.sort === i ? (v.desc ? ' ↓' : ' ↑') : ''), onclick: () => { if (v.sort === i) v.desc = !v.desc; else { v.sort = i; v.desc = !!(k.num || k.date); } draw(); } })));
-    selects.forEach(([f, s], i) => {
-      const seen = new Map(data.filter((r) => matches(r, i)).map((r) => [f.get(r), f.label ? f.label(r) : f.get(r)]).filter(([k]) => k));
-      if (v.pick[f.name] && !seen.has(v.pick[f.name])) seen.set(v.pick[f.name], v.pick[f.name + '-label'] || '…');
-      s.replaceChildren(el('option', { value: '', textContent: f.name + ': all' }), ...[...seen].sort((a, b) => a[1].localeCompare(b[1])).map(([k, t]) => el('option', { value: k, textContent: t })));
-      s.value = v.pick[f.name] || '';
-    });
+  const sorted = () => { const i = v.sort === null ? cols.findIndex((x) => x.first) : v.sort; return i < 0 ? null : { c: cols[i], i, desc: v.sort === null ? cols[i].first === 'desc' : v.desc }; };
+  const sortBy = (i) => { v.sort = i; v.desc = !!(cols[i].num || cols[i].date); draw(); };
+  const flip = () => { const s = sorted(); if (s) { v.sort = s.i; v.desc = !s.desc; draw(); } };
+  function toggle(r, shift) {
+    const on = !picked.has(key(r)), a = shift && last ? shown.findIndex((x) => key(x) === last) : -1, b = shown.indexOf(r);
+    (a < 0 ? [r] : shown.slice(Math.min(a, b), Math.max(a, b) + 1)).filter(may).forEach((x) => { if (on) picked.add(key(x)); else picked.delete(key(x)); });
+    last = key(r); marks();
   }
-  const selects = filters.map((f) => [f, el('select', { 'aria-label': f.name, onchange: (e) => { v.pick[f.name] = e.target.value; v.pick[f.name + '-label'] = e.target.selectedOptions[0].textContent; draw(); } })]);
-  bar.append(el('input', { type: 'search', placeholder: 'Search', value: v.q, oninput: (e) => { v.q = e.target.value; draw(); } }), ...selects.map((s) => s[1]));
-  if (dated) bar.append(...['from', 'to'].map((k) => el('input', { type: 'date', title: k === 'from' ? 'From' : 'To', 'aria-label': k === 'from' ? 'From' : 'To', value: v[k], onchange: (e) => { v[k] = e.target.value; draw(); } })));
-  bar.append(...tools);
+  // Only the ticks and the bar change, so the list stays where it is.
+  function marks() {
+    const list = shown.filter((r) => picked.has(key(r))), able = shown.filter(may);
+    body.querySelectorAll('input.pick').forEach((x) => { x.checked = picked.has(x.value); x.closest('tr').classList.toggle('sel', x.checked); });
+    const top = head.querySelector('input'); if (top) { top.checked = list.length > 0 && list.length === able.length; top.indeterminate = list.length > 0 && !top.checked; }
+    picks.hidden = !list.length;
+    const act = (cls, label, run) => el('button' + (cls ? '.' + cls : ''), { type: 'button', textContent: label, onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { await run(list); } catch (x) { say(x.message); } b.disabled = false; } });
+    picks.replaceChildren(el('b', { textContent: `${list.length} selected` }), act('plain', `Select all ${able.length}`, () => { able.forEach((r) => picked.add(key(r))); marks(); }), ...actions.map((a) => act(a.cls || '', a.label, a.run)),
+      remove ? act('danger', 'Delete', async () => {
+        if (!confirm(list.length === 1 ? 'Delete this?' : `Delete these ${list.length}?`)) return;
+        const r = await change('deleteAll', { table: remove, ids: list.map(key) });
+        if (r.problems.length) say(r.problems.slice(0, 3).join(' ') + (r.problems.length > 3 ? ` And ${r.problems.length - 3} more.` : '')); else say(`${r.deleted} deleted.`, true);
+        dispatchEvent(new Event('rows-deleted'));
+      }) : '', act('plain', 'Cancel', () => { picked.clear(); marks(); }));
+  }
+  function draw() {
+    shown = data.filter((r) => matches(r));
+    const s = sorted();
+    if (s) shown.sort((a, b) => { const x = s.c.get(a) ?? '', y = s.c.get(b) ?? ''; return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })) * (s.desc ? -1 : 1); });
+    // What is hidden by a filter isn't picked any more, so nothing unseen gets deleted.
+    const here = new Set(shown.map(key)); [...picked].forEach((k) => { if (!here.has(k)) picked.delete(k); });
+    body.replaceChildren(...shown.slice(0, 500).map((r) => el(open ? 'tr.open' : 'tr', open ? { tabIndex: 0, onclick: () => open(r), onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) open(r); } } : {},
+      many ? el('td.check', { onclick: (e) => { e.stopPropagation(); if (may(r)) toggle(r, e.shiftKey); } }, may(r) ? el('input.pick', { type: 'checkbox', value: key(r), 'aria-label': 'Select', onclick: (e) => { e.stopPropagation(); toggle(r, e.shiftKey); } }) : null) : null,
+      cols.map((k) => el(k.num ? 'td.num' : 'td', {}, k.show ? k.show(r) : String(k.get(r) ?? ''))))));
+    if (!shown.length) body.append(el('tr', {}, el('td.dim', { colSpan: wide, textContent: data.length ? 'Nothing matches.' : 'Nothing here yet.' })));
+    foot.replaceChildren(...(shown.length > 500 ? [el('tr', {}, el('td.dim', { colSpan: wide, textContent: `Showing 500 of ${shown.length}. Search or filter to see the rest.` }))] : []), ...(total && shown.length ? [el('tr', {}, el('td', { colSpan: wide - 1, textContent: `${shown.length} shown` }), el('td.num', { textContent: total(shown) }))] : []));
+    head.replaceChildren(...(many ? [el('th.check', {}, el('input', { type: 'checkbox', 'aria-label': 'Select all', onclick: () => { const able = shown.filter(may), on = able.some((r) => !picked.has(key(r))); able.forEach((r) => (on ? picked.add(key(r)) : picked.delete(key(r)))); marks(); } }))] : []),
+      ...cols.map((k, i) => el((k.num ? 'th.num' : 'th') + '.sort', { textContent: k.name + (s && s.i === i ? (s.desc ? ' ↓' : ' ↑') : ''), onclick: () => (s && s.i === i ? flip() : sortBy(i)) })));
+    sort.value = s ? s.i : ''; arrow.textContent = s?.desc ? '↓' : '↑'; arrow.title = s?.desc ? 'Descending' : 'Ascending';
+    boxes.forEach((b) => b.fill());
+    clear.hidden = !(v.q || v.from || v.to || Object.values(v.pick).some((x) => x.size));
+    marks();
+  }
+  // Each menu offers what is left by the filters before it, plus what is already picked.
+  const boxes = filters.map((f, i) => {
+    const name = el('summary'), list = el('div.choices'), find = el('input', { type: 'search', placeholder: 'Search', oninput: () => fill() });
+    const every = new Set(data.flatMap((r) => listOf(f.get(r)))).size; // one choice isn't worth a menu
+    const label = new Map(), want = () => (v.pick[f.name] ||= new Set());
+    const fill = () => {
+      const seen = new Set(data.filter((r) => matches(r, i)).flatMap((r) => listOf(f.get(r)).map((k) => { if (!label.has(k)) label.set(k, String((f.label ? f.label(r, k) : k) ?? '?')); return k; })));
+      want().forEach((k) => { if (!label.has(k)) { const r = data.find((x) => listOf(f.get(x)).includes(k)); if (r) label.set(k, String(f.label ? f.label(r, k) : k)); else want().delete(k); } if (want().has(k)) seen.add(k); });
+      const n = want().size; box.classList.toggle('on', n > 0); box.hidden = every < 2 && !n;
+      name.textContent = n === 1 ? label.get([...want()][0]) : n ? `${f.name} · ${n}` : f.name;
+      find.hidden = f.short || seen.size < 8;
+      const q = find.hidden ? '' : find.value.toLowerCase();
+      list.replaceChildren(...[...seen].filter((k) => label.get(k).toLowerCase().includes(q)).sort((a, b) => label.get(a).localeCompare(label.get(b), undefined, { numeric: true })).map((k) => el('label', {}, el('input', { type: 'checkbox', checked: want().has(k), onchange: (e) => { if (e.target.checked) want().add(k); else want().delete(k); draw(); } }), label.get(k))),
+        n ? el('button.plain.small', { type: 'button', textContent: 'Clear', onclick: () => { want().clear(); draw(); } }) : '');
+    };
+    const box = el('details.menu', { ontoggle: () => { if (box.open && !find.hidden) find.focus(); } }, name, el('div.drop', {}, find, list));
+    return { box, fill };
+  });
+  const sort = el('select', { 'aria-label': 'Sort by', onchange: () => sortBy(Number(sort.value)) }, cols.map((c, i) => (c.name ? el('option', { value: i, textContent: 'Sort: ' + c.name }) : null)));
+  const arrow = el('button.plain', { type: 'button', 'aria-label': 'Turn the order around', onclick: flip });
+  const find = el('input', { type: 'search', placeholder: 'Search', value: v.q, oninput: (e) => { v.q = e.target.value; draw(); } });
+  const range = dated ? ['from', 'to'].map((k) => el('input', { type: 'date', title: k === 'from' ? 'From' : 'To', 'aria-label': k === 'from' ? 'From' : 'To', value: v[k], onchange: (e) => { v[k] = e.target.value; draw(); } })) : [];
+  const clear = el('button.plain', { type: 'button', textContent: '✕ Clear', onclick: () => { Object.assign(v, { q: '', from: '', to: '', pick: {} }); find.value = ''; range.forEach((x) => { x.value = ''; }); draw(); } });
+  bar.append(find, ...(dated ? [el('span.range', {}, range[0], '–', range[1])] : []), ...boxes.map((b) => b.box), el('span.range', {}, sort, arrow), clear, ...tools);
   draw();
-  return el('div.card', {}, bar, el('div.scroll', {}, el('table', {}, el('thead', {}, head), body, foot)));
+  return el('div.card', {}, title ? el('h2', { textContent: title }) : '', bar, picks, el('div.scroll', {}, el('table', {}, el('thead', {}, head), body, foot)));
 }
 
 // ---- Charts

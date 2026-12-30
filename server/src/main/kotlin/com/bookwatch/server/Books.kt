@@ -6,6 +6,7 @@ import com.bookwatch.shared.access.Role
 import com.bookwatch.shared.domain.ClosedYears
 import com.bookwatch.shared.domain.Ledger
 import com.bookwatch.shared.domain.MILE
+import com.bookwatch.shared.domain.People
 import com.bookwatch.shared.domain.Units
 import com.bookwatch.shared.schema.ColType
 import com.bookwatch.shared.schema.TableDef
@@ -127,7 +128,17 @@ class Books(private val db: Db) {
         }
         val version = write(c, seat.companyId, t.name, row.id, values, seat.memberId, seat.device, at, old)
         lookup.put(t.name, row.id, read(c, seat.companyId, t.name, listOf(row.id)).getValue(row.id))
+        if (old == null || old["party_id"] != new["party_id"]) knowParty(c, seat, lookup, t.name, new)
         return PushResult(row.table, row.id, row.mutation, version)
+    }
+
+    /** A sale makes someone a customer and a purchase a supplier, also when an older app or someone without contacts sends it. */
+    private fun knowParty(c: Connection, seat: Seat, lookup: Lookup, table: String, row: Row) {
+        val role = People.role(table, row) { lookup.get("document", it) } ?: return
+        val id = row["party_id"] as String
+        val party = lookup.get("party", id)?.takeIf { it["deleted_at"] == null && it[role] != 1L } ?: return
+        write(c, seat.companyId, "party", id, mapOf(role to 1L), seat.memberId, "server", known = party)
+        lookup.put("party", id, read(c, seat.companyId, "party", listOf(id)).getValue(id))
     }
 
     /**

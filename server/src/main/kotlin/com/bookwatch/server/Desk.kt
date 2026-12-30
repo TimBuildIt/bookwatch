@@ -4,7 +4,9 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.bookwatch.shared.domain.Accounting
 import com.bookwatch.shared.domain.Billing
 import com.bookwatch.shared.domain.BookException
+import com.bookwatch.shared.domain.Deleting
 import com.bookwatch.shared.domain.DocKind
+import com.bookwatch.shared.domain.People
 import com.bookwatch.shared.domain.Documents
 import com.bookwatch.shared.domain.InvoiceDraft
 import com.bookwatch.shared.domain.LaborLines
@@ -95,6 +97,7 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
     private val billing = Billing(store, documents, time)
     private val books = Ledgers(store, documents, today)
     private val reports = Reports(store, time)
+    private val deleting = Deleting(store, documents, books, time)
     private val reminders = Reminders(store, books, documents, today)
     private val periods get() = Periods(zone)
     private val token by lazy { auth.deskToken(user.id) }
@@ -228,15 +231,16 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
         }
         "delete" -> {
             val e = need(Tables.byName(q.str("table") ?: "") ?: throw Refused(404, "No such list."), q.str("id"))
-            when (e) {
-                is TimeEntry -> time.delete(e)
-                is Document -> documents.delete(e)
-                is Txn -> books.delete(e)
-                is AssetEvent -> books.deleteEvent(e)
-                else -> store.delete(e)
-            }
+            deleting.delete(e)
             JsonNull to true
         }
+        "deleteAll" -> {
+            val t = Tables.byName(q.str("table") ?: "") ?: throw Refused(404, "No such list.")
+            val list = q.texts("ids").map { need(t, it) }
+            val problems = deleting.all(list)
+            obj("deleted" to list.size - problems.size, "problems" to problems) to true
+        }
+        "vcard" -> q.texts("ids").map { need(Tables.party, it) }.let { l -> obj("name" to People.fileName(l), "text" to People.vcards(l)) to false }
 
         "document" -> {
             val d = need(Tables.document, q.str("id"))
@@ -252,7 +256,10 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
         }
         "newDocument" -> {
             val c = q.str("company") ?: throw Refused(400, "Pick a company.")
-            obj("document" to documents.new(c, q.str("type")!!) { partyId = q.str("party_id"); projectId = q.str("project_id") }, "lines" to JsonArray(emptyList())) to false
+            obj("document" to documents.new(c, q.str("type")!!) {
+                partyId = q.str("party_id"); projectId = q.str("project_id"); assetId = q.str("asset_id")
+                store.get(Tables.asset, assetId)?.let { a -> meterUnit = a.meterUnit.ifEmpty { Units.of(store.get(Tables.company, c)).distance } }
+            }, "lines" to JsonArray(emptyList())) to false
         }
         "convert" -> documents.convert(need(Tables.document, q.str("id")), q.str("type")!!).let { (d, l) -> obj("document" to d, "lines" to out(l)) } to false
         "saveDocument" -> {
@@ -339,6 +346,9 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
             val r = into(Tables.receipt, q["receipt"]!!.jsonObject) as Receipt
             out(books.approve(r)) to true
         }
+        // Looking at the paper again, or from the other side; the page saves it when the person is done.
+        "turn" -> out(books.turn(into(Tables.receipt, q["receipt"]!!.jsonObject), q.str("direction").orEmpty())) to false
+        "readAgain" -> out(books.readAgain(into(Tables.receipt, q["receipt"]!!.jsonObject))) to false
 
         "running" -> obj("entry" to time.running(), "pauses" to out(time.running()?.let { time.pauses(it.id) }.orEmpty())) to false
         "punchIn" -> out(time.punchIn(q.str("company") ?: throw Refused(400, "Pick a company."), q.str("party_id"), q.str("work_order_id"), null, q.long("at") ?: Auth.now())) to true
@@ -377,7 +387,8 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
             val events = books.events(a.id)
             obj(
                 "asset" to a, "events" to out(events), "economy" to Ledgers.economy(events, a.meterUnit, Units.of(store.get(Tables.company, a.companyId))),
-                "economyUnit" to Ledgers.economyUnit(a.meterUnit, Units.of(store.get(Tables.company, a.companyId))), "meter" to Ledgers.currentMeter(events),
+                "economyUnit" to Ledgers.economyUnit(a.meterUnit, Units.of(store.get(Tables.company, a.companyId))), "meter" to books.vehicles.meter(a, events),
+                "work" to books.vehicles.work(a).map { w -> mapOf("document" to w.document, "cents" to w.cents, "meter" to w.meter, "what" to w.lines.joinToString(", ") { it.description.lines().first() }.take(200)) },
                 "plans" to store.list(Tables.servicePlan, "asset_id = ?", listOf(a.id)).map { p -> Reminders.nextService(p).let { (d, m) -> mapOf("plan" to p, "due_on" to d, "due_meter" to m) } },
             ) to false
         }

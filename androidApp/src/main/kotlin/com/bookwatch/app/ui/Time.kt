@@ -1,5 +1,17 @@
 package com.bookwatch.app.ui
 
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -160,7 +172,7 @@ fun TimeTab(rights: Rights) {
                         // The filters are known for the period in view; its neighbors show everything until they are reached.
                         val filter: (Worked) -> Boolean = if (a == from && !whole) ({ it.id in ids }) else ({ true })
                         Column(Modifier.padding(horizontal = 12.dp)) {
-                            if (kind == PeriodKind.Year) YearGrid(a, sheet, filter) { m -> kind = PeriodKind.Month; val t = local(System.currentTimeMillis()).date; scope.launch { pagers.getValue(PeriodKind.Month).scrollToPage(MIDDLE + (m.year - t.year) * 12 + m.monthNumber - t.monthNumber) } }
+                            if (kind == PeriodKind.Year) YearGrid(a, sheet, filter, picked, core.settings.now.firstDayOfWeek.ordinal, { picked = if (picked == it.toString()) null else it.toString() }) { m -> kind = PeriodKind.Month; val t = local(System.currentTimeMillis()).date; scope.launch { pagers.getValue(PeriodKind.Month).scrollToPage(MIDDLE + (m.year - t.year) * 12 + m.monthNumber - t.monthNumber) } }
                             else DayGrid(a, b, kind == PeriodKind.Month, sheet, filter, picked, core.settings.now.firstDayOfWeek.ordinal) { picked = if (picked == it.toString()) null else it.toString() }
                             val t = sheet?.totals(a, b, filter)
                             Row(Modifier.padding(vertical = 8.dp)) { Tiles(Tile(t?.worked?.formatHm() ?: "…", "Worked"), if (money) Tile(co.cash(t?.amountCents ?: 0), "Worth") else null, if (money) Tile(t?.unbilled?.formatHm() ?: "…", "Not invoiced") else null) }
@@ -214,18 +226,44 @@ private fun DayGrid(from: LocalDate, to: LocalDate, month: Boolean, sheet: Times
     }
 }
 
+/** All twelve months with every day in them. A tap on a day picks it, a tap on a month's name opens that month. */
 @Composable
-private fun YearGrid(from: LocalDate, sheet: Timesheet?, filter: (Worked) -> Boolean, onPick: (LocalDate) -> Unit) = Column {
-    repeat(3) { r ->
-        Row {
-            repeat(4) { c ->
-                val a = from.plus(r * 4 + c, DateTimeUnit.MONTH); val t = remember(sheet, filter) { sheet?.totals(a, a.plus(1, DateTimeUnit.MONTH), filter) }
-                Column(Modifier.weight(1f).height(64.dp).padding(1.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { onPick(a) }, Arrangement.SpaceBetween) {
-                    Text(Fmt.monthShort(a), Modifier.padding(4.dp), style = MaterialTheme.typography.labelMedium)
-                    Text(t?.worked?.takeIf { it.inWholeMinutes > 0 }?.formatHm().orEmpty(), Modifier.fillMaxWidth(), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1)
-                    StatusBar(t)
-                }
+private fun YearGrid(from: LocalDate, sheet: Timesheet?, filter: (Worked) -> Boolean, picked: String?, first: Int, onDay: (LocalDate) -> Unit, onMonth: (LocalDate) -> Unit) = Column {
+    val totals = remember(sheet, filter) { sheet?.dayTotals(filter).orEmpty() }
+    repeat(4) { r ->
+        Row(Modifier.padding(bottom = 6.dp), Arrangement.spacedBy(10.dp)) { repeat(3) { c -> SmallMonth(from.plus(r * 3 + c, DateTimeUnit.MONTH), totals, picked, first, Modifier.weight(1f), onDay, onMonth) } }
+    }
+}
+
+/** Drawn rather than built from boxes: a year has 365 of them, and three years are ready while swiping. */
+@Composable
+private fun SmallMonth(month: LocalDate, totals: Map<LocalDate, com.bookwatch.shared.pay.DayTotals>, picked: String?, first: Int, modifier: Modifier, onDay: (LocalDate) -> Unit, onMonth: (LocalDate) -> Unit) = Column(modifier) {
+    val lead = (month.dayOfWeek.ordinal - first + 7) % 7; val days = month.daysUntil(month.plus(1, DateTimeUnit.MONTH))
+    val today = local(System.currentTimeMillis()).date
+    val measure = rememberTextMeasurer(80); val colors = MaterialTheme.colorScheme
+    val hours = remember(totals) { totals.filterKeys { it.year == month.year && it.monthNumber == month.monthNumber }.values.fold(kotlin.time.Duration.ZERO) { a, t -> a + t.worked } }
+    Row(Modifier.fillMaxWidth().clickable { onMonth(month) }.padding(vertical = 3.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Text(Fmt.monthShort(month), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+        if (hours.inWholeMinutes > 0) Text("${hours.inWholeHours} h", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1)
+    }
+    val day by rememberUpdatedState(onDay)
+    Canvas(
+        Modifier.fillMaxWidth().height(132.dp).semantics { contentDescription = "Days of ${Fmt.monthShort(month)}" }.pointerInput(month, first) {
+            detectTapGestures { p -> val n = (p.y / (size.height / 6f)).toInt() * 7 + (p.x / (size.width / 7f)).toInt() - lead; if (n in 0 until days) day(month.plus(n, DateTimeUnit.DAY)) }
+        },
+    ) {
+        val w = size.width / 7; val h = size.height / 6; val gap = 1.dp.toPx(); val bar = 3.dp.toPx()
+        repeat(days) { n ->
+            val d = month.plus(n, DateTimeUnit.DAY); val t = totals[d]?.takeIf { it.worked.inWholeSeconds > 0 }
+            val at = Offset((lead + n) % 7 * w + gap / 2, (lead + n) / 7 * h + gap / 2); val box = Size(w - gap, h - gap)
+            drawRect(if (d.toString() == picked) colors.primary.copy(alpha = 0.35f) else colors.surfaceContainerHigh, at, box)
+            val text = measure.measure("${d.dayOfMonth}", TextStyle(if (t != null) colors.onSurface else colors.onSurfaceVariant, 10.dp.toSp(), if (t != null) FontWeight.Bold else FontWeight.Normal))
+            drawText(text, topLeft = Offset(at.x + (box.width - text.size.width) / 2, at.y + (box.height - bar - text.size.height) / 2))
+            if (t != null) {
+                val parts = listOf(t.unbilled to StatusColors.Unbilled, t.invoiced to StatusColors.Invoiced, t.paid to StatusColors.Paid).filter { it.first.inWholeSeconds > 0 }; val sum = parts.sumOf { it.first.inWholeSeconds }.toFloat(); var x = at.x
+                parts.forEach { (part, color) -> val wide = box.width * part.inWholeSeconds / sum; drawRect(color, Offset(x, at.y + box.height - bar), Size(wide, bar)); x += wide }
             }
+            if (d == today) drawRect(colors.primary, at, box, style = Stroke(1.5.dp.toPx()))
         }
     }
 }
@@ -295,7 +333,7 @@ fun EditTime(id: String?, company: String, on: String? = null) {
             }
         }
         form.Pick("Work order", k.orderOptions, e::workOrderId, none = "No work order", was = k.was(Tables.document, e.workOrderId), onChange = { o -> k.orders.firstOrNull { it.id == o }?.let { e.partyId = it.partyId; e.projectId = it.projectId } })
-        form.Pick("Customer", k.customers, e::partyId, was = k.was(Tables.party, e.partyId), onAdd = if (rules.edit(Area.Contacts)) ({ e.partyId = k.addParty(it, true) }) else null, onChange = { e.workOrderId = null })
+        form.Pick("Customer", k.customers, e::partyId, was = k.was(Tables.party, e.partyId), onAdd = if (rules.edit(Area.Contacts)) ({ e.partyId = k.addParty(it) }) else null, onChange = { e.workOrderId = null })
         form.Pick("Project", k.projects, e::projectId, was = k.was(Tables.project, e.projectId), onAdd = if (rules.edit(Area.Projects)) ({ e.projectId = k.addProject(it, e.partyId) }) else null)
         if (rules.edit(Area.Time) && k.members.size > 1) form.Pick("Who", k.members, e::memberId, none = null, was = k.was(Tables.member, e.memberId))
         form.Text("What was done", e::note, lines = 2)

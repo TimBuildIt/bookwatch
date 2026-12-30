@@ -12,10 +12,11 @@ This is version 0.1, the first one. Keep backups, and try it out before you rely
 | **Time** | Punch in on a work order, breaks, week/month/year calendar, overtime, a notification while the timer runs |
 | **Jobs** | Quote → work order → invoice, each made from the one before. Invoices collect the time, materials and expenses of a work order on one page. Payments, PDF, printing |
 | **Money** | Income, expenses, split expenses, transfers, any number of bank accounts and cards, categories |
-| **Receipts** | Take a picture, share one to the app, or drop pictures and PDFs in a folder on the server or phone. BookWatch reads the store, date, total and tax; you approve it. The picture stays with the entry |
-| **Purchasing** | Suppliers, purchase order → goods receipt → purchase invoice |
+| **Receipts** | Take a picture, share one to the app, or drop pictures and PDFs in a folder on the server or phone. BookWatch reads who it's from, the date, total, tax and the items with their part numbers, and links them to your inventory; you approve it. Checks work too, coming in or going out, and pay the invoice they are for. The picture stays with the entry |
+| **People** | Customers and suppliers in one list, with their vehicles, projects and work orders. Share them as contact files |
+| **Purchasing** | Purchase order → goods receipt → purchase invoice |
 | **Inventory** | Items with sizes, weights, part numbers, price and part number per supplier, markup, stock on hand |
-| **Vehicles and assets** | Fuel and mpg (or liters per 100 km), service intervals by distance or date, repairs, insurance, registration, inspection, property tax, warranties, pictures |
+| **Vehicles and assets** | Your own and your customers': the invoices and work for each, with its miles. Fuel and mpg (or liters per 100 km), service intervals by distance or date, repairs, insurance, registration, inspection, property tax, warranties, pictures |
 | **Projects** | Group work orders and expenses to see what something really cost |
 | **Statistics** | On Home: income, spending, profit, sales tax and hours per month and year, with charts and CSV |
 | **Companies** | Several companies on one server, several servers in one app, and what each person may see or change |

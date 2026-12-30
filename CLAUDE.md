@@ -170,6 +170,8 @@ Use cheaper models for simpler work automatically, without being asked. This is 
 
 Every list of items (clients, rates, invoices, entries, …) follows the same layout:
 
+On the web page (desktop) every list has its search, filter and Sort boxes in a row at the top, showing only what makes sense for that list, and a checkbox on each row for selecting several (Shift-click picks everything in between). A bar then shows the count, Select all and the list's actions. The rules below are for the phone; the filters, sorting and actions are the same on both.
+
 - **Search and filters:** pulling the list down at its top reveals a search bar with filter/sort chips under it. The chips are styled like the calendar (Records) page's: date range, Sort, Company and multi-select chips such as Client, Project, Task and Status, with an X to clear. Each list uses the chips that make sense for it. A filter menu that lists things to pick from (clients, projects, tasks, …) has its own search box at the top; short fixed lists like Status don't. Filter menus only offer options that occur in the items being filtered (e.g. with a date range picked on the calendar, only the clients with entries in that range), narrowed by the filters before them; anything already picked stays listed so it can be unpicked. A chip row that is wider than the screen scrolls sideways; swiping a chip sideways steps through its choices only while its row fits on screen. Chips have no side arrows. The Sort chip shows the sort type and an up/down arrow: tapping the arrow flips ascending/descending, tapping the rest of the chip picks the sort type (each type starts in its usual direction, e.g. Date newest first, Name A–Z).
 - **Exceptions:** Home has no search bar. On the calendar tab the search bar would sit above the calendar, so a search icon beside the Sort chip opens it instead.
 - **Selection:** a long press starts selecting. Then tapping the left side of a row picks or unpicks that row, and the right side picks every row from the last one tapped to this one. A bar at the top shows the count, Select all and the list's actions. When time entries are selected, that bar also has an Invoice button.
@@ -207,6 +209,11 @@ Everything above is the general direction. This part says what BookWatch is. **W
 - **All money movement is a `txn`**: income, expense or a transfer between accounts. An invoice payment is an income `txn` that points at the invoice. Never record money anywhere else, or it gets counted twice.
 - **Balances and stock on hand are worked out, not stored.** When a phone drops old rows, the server sends their total (the "carry") so balances stay right.
 - **Receipts** from the server's inbox folder or the phone become suggestions. Nothing reaches the books until a person approves it, and the picture stays linked.
+
+- **A receipt can be money in or out** (a check from a customer, or a bill). `Receipts.kt` decides from what is on it and in the books, for the app and the server alike; when it isn't clear, a person has to say. Never guess it anywhere else.
+- **Vehicles can belong to a customer** (`Asset.partyId`; empty means ours). Vehicle, PO number and meter are set on a document, and on a line only where it differs from the document.
+- **People** are customers and suppliers in one list. The two boxes start off and get ticked by the first sale or purchase (`People.role`).
+- **Lists and pickers show a work order by its title and customer**, with the number last (`Document.label`).
 
 - **Sales tax** is a rate plus what it applies to (materials, labor, purchases charged on, mileage), because states differ. The rate comes from the customer, otherwise the company. `Documents.taxed` decides for each line, and a person can overrule it.
 - **Cash or accrual** is a setting per company that only changes how `Reports.flows` counts. Never store anything that depends on it. Under accrual an invoice counts on its date and its payments don't count again.

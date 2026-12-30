@@ -2,7 +2,14 @@ package com.bookwatch.server
 
 import com.bookwatch.shared.domain.ReceiptParser
 import com.bookwatch.shared.schema.newId
-import com.bookwatch.shared.domain.ReceiptLine
+import com.bookwatch.shared.domain.ReceiptFacts
+import com.bookwatch.shared.domain.Receipts
+import com.bookwatch.shared.schema.DocType
+import com.bookwatch.shared.schema.Document
+import com.bookwatch.shared.schema.Entity
+import com.bookwatch.shared.schema.TableDef
+import com.bookwatch.shared.schema.Tables
+import com.bookwatch.shared.schema.TxnType
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.ImageType
 import org.apache.pdfbox.rendering.PDFRenderer
@@ -137,7 +144,7 @@ class Inbox(private val db: Db, private val files: Files, private val reader: Re
         return db.tx { c ->
             Books.lock(c, company)
             if (c.run("INSERT INTO _inbox (company_id, hash, name, at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING", company, hash, name, Auth.now()) == 0) return@tx false
-            val values = suggest(c, company, text) + mapOf("source" to source, "file_hash" to hash, "raw_text" to text.replace("\u0000", "").take(20_000), "member_id" to memberId, "status" to "review")
+            val values = suggest(c, company, text) + mapOf("source" to source, "file_hash" to hash, "member_id" to memberId, "status" to "review")
             Books.write(c, company, "receipt", receipt, values, memberId, "server")
             Books.write(
                 c, company, "attachment", attachment,
@@ -149,22 +156,24 @@ class Inbox(private val db: Db, private val files: Files, private val reader: Re
         }
     }
 
-    /** What the text says, plus what this supplier usually is. */
+    /** The same guesses the app makes, with what is in this company's books. */
     private fun suggest(c: java.sql.Connection, company: String, text: String): Row {
-        val suppliers = Books.list(c, company, "party", "is_supplier = 1")
-        val guess = ReceiptParser.parse(text.replace("\u0000", ""), suppliers.map { it["name"] as String }, LocalDate.now().toString())
-        val party = suppliers.firstOrNull { (it["name"] as String).equals(guess.vendor, ignoreCase = true) }
-        val last = party?.let { Books.list(c, company, "txn", "party_id = ? AND type = 'expense' ORDER BY date DESC LIMIT 1", it["id"]).firstOrNull() }
-        val lines = guess.lines.map { l ->
-            val item = party?.takeIf { l.partNumber.isNotEmpty() }?.let { Books.list(c, company, "item_vendor", "party_id = ? AND part_number = ?", it["id"], l.partNumber).firstOrNull()?.get("item_id") }
-                ?: Books.list(c, company, "item", "LOWER(name) = LOWER(?)", l.description).firstOrNull()?.get("id")
-            ReceiptLine(l.description, l.amountCents, l.qty, l.partNumber, item as String?)
+        fun <E : Entity> all(t: TableDef<E>, where: String = "1=1", vararg args: Any?): List<E> = Books.list(c, company, t.name, where, *args).map { t.of(it - "version") }
+        val facts = object : ReceiptFacts {
+            override val company = all(Tables.company).firstOrNull()
+            override val people = all(Tables.member).map { it.name }
+            override val parties = all(Tables.party)
+            override val items by lazy { all(Tables.item) }
+            override val vendors by lazy { all(Tables.itemVendor) }
+            override fun lastTxn(partyId: String, type: String) = all(Tables.txn, "party_id = ? AND type = ? ORDER BY date DESC LIMIT 1", partyId, type).firstOrNull()
+            override fun open(type: String): List<Pair<Document, Long>> {
+                val normal = if (type == DocType.BILL) TxnType.EXPENSE else TxnType.INCOME
+                val paid = all(Tables.txn, "document_id IS NOT NULL").groupBy { it.documentId }
+                return all(Tables.document, "type = ? AND status IN ('sent', 'partial', 'open')", type).map { d -> d to d.totalCents - paid[d.id].orEmpty().sumOf { if (it.type == normal) it.amountCents else -it.amountCents } }
+            }
         }
-        return mapOf(
-            "vendor_name" to guess.vendor, "party_id" to party?.get("id"), "date" to guess.date, "total_cents" to guess.totalCents, "tax_cents" to guess.taxCents,
-            "category_id" to (party?.get("category_id") ?: last?.get("category_id")), "lines" to ReceiptParser.encode(lines),
-            "account_id" to (last?.get("account_id") ?: Books.read(c, company, "company", listOf(company))[company]?.get("money_account_id")),
-        )
+        val r = Tables.receipt.new(company) { Receipts(facts, LocalDate.now().toString()).fill(this, text.replace("\u0000", "")) }
+        return Tables.receipt.columns.associate { it.name to r.values[it.name] }
     }
 
     companion object {

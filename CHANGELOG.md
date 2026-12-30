@@ -1,5 +1,25 @@
 # Changes
 
+## 0.6.0
+
+- Receipts: checks are recognized, and BookWatch works out whether the money came in or went out. When a check is not clear about it, it asks
+- Receipts: a check from a customer is matched with the invoice it pays, and a bill you paid with the purchase invoice
+- Receipts: the items on an invoice or receipt are listed with part number, quantity and price, added up against the total, and linked to your inventory where they match. Every line can be changed before you approve
+- Receipts and invoices get a title that says what is on them instead of just the name of the shop
+- PO number, vehicle, miles and part number can be set for a whole invoice, quote or work order, or for each line. They are printed too
+- Vehicles can belong to a customer. A vehicle's page shows the invoices and work done on it, and its miles go up with them
+- Customers and suppliers are one page now, called People, with a filter for either. Which of the two someone is gets ticked by itself with the first sale or purchase
+- People can be shared as a contact file, one or several at a time
+- Every list on the web page has a search, filters that let you pick several things, a Sort box, and checkboxes to select rows. Shift-click selects everything in between
+- On the phone, accounts, categories, vehicles and projects can be selected with a long press like everything else, and lists have more filters and ways to sort
+- The timer at the top shows what you are working on. Tap it for the details, or use the buttons to start, pause, stop, and stop and edit
+- The year calendar shows every day, on the phone and on the web page
+- A long swipe on the calendar moves one month or year, not two
+- Work orders show their title and customer first in lists and menus, and their number last
+- The app has its own icon
+
+Update the server first, then the app. Update the app on every phone: an older one would book a check you received as an expense.
+
 ## 0.5.0
 
 - Statistics are on Home now: income, spending, profit, hours and the charts, per month or year. The Summary page is gone

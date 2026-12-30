@@ -48,8 +48,11 @@ import kotlinx.datetime.LocalDate
 /** A way to sort a list. [bar] is what the slider at the side shows for a row. */
 class SortBy<T>(val label: String, val descFirst: Boolean = false, val bar: (T) -> String?, val key: (T) -> Comparable<*>?)
 
-/** A chip that narrows a list to what is picked. [of] says what a row has, or null for nothing to filter by. */
-class FilterBy<T>(val title: String, val searchable: Boolean = true, val of: (T) -> PickerOption?)
+/** A chip that narrows a list to what is picked. [all] says what a row has: nothing, one thing or several. */
+class FilterBy<T>(val title: String, val searchable: Boolean, val all: (T) -> List<PickerOption>, @Suppress("unused") several: Unit)
+fun <T> FilterBy(title: String, searchable: Boolean = true, of: (T) -> PickerOption?) = FilterBy<T>(title, searchable, { listOfNotNull(of(it)) }, Unit)
+/** For a row that can be under several choices at once. */
+fun <T> FilterByAny(title: String, searchable: Boolean = true, all: (T) -> List<PickerOption>) = FilterBy(title, searchable, all, Unit)
 
 /**
  * The list every page uses, with everything CLAUDE.md asks of one: pull down for search and chips, long press to select,
@@ -104,7 +107,7 @@ fun <T : Any> ListPage(
     fun passes(t: T, upTo: Int): Boolean {
         if (!tools.matches(*text(t).toTypedArray())) return false
         if (date != null && (from.isNotEmpty() || to.isNotEmpty())) { val d = date(t) ?: return false; if (from.isNotEmpty() && d < from || to.isNotEmpty() && d > to) return false }
-        return chips.take(upTo).all { f -> picks[f.title].isNullOrEmpty() || f.of(t)?.id in picks[f.title]!! }
+        return chips.take(upTo).all { f -> picks[f.title].isNullOrEmpty() || f.all(t).any { it.id in picks[f.title]!! } }
     }
     val by = sorts.firstOrNull { it.label == sort } ?: sorts[0]
     val shown = remember(all, tools.query, from, to, picks, by, desc, chips) {
@@ -128,8 +131,8 @@ fun <T : Any> ListPage(
                         chips.forEachIndexed { i, f ->
                             // Only what occurs after the filters before this one, plus what is picked.
                             val picked = picks[f.title].orEmpty()
-                            all.mapNotNull(f.of).forEach { labels[it.id] = it }
-                            val options = (all.filter { passes(it, i) }.mapNotNull(f.of) + picked.mapNotNull(labels::get)).distinctBy { it.id }.sortedBy { it.label.lowercase() }
+                            all.flatMap(f.all).forEach { labels[f.title + it.id] = it }
+                            val options = (all.filter { passes(it, i) }.flatMap(f.all) + picked.mapNotNull { labels[f.title + it] }).distinctBy { it.id }.sortedBy { it.label.lowercase() }
                             MultiFilterChip(f.title, options, picked, f.searchable) { picks = picks + (f.title to it) }
                         }
     }

@@ -89,14 +89,25 @@ object Demo : Bench() {
         for (i in 6 downTo 0) p.books.saveEvent(Tables.assetEvent.new(c) { assetId = truck.id; kind = "fuel"; date = addDays(today, -i * 9 - 1); meter = 612_000L + (6 - i) * 3_140; qty = 17_250L + i * 130; costCents = 5_960L + i * 41; partyId = shell.id }, card.id, true)
         s.save(Tables.servicePlan.new(c) { assetId = truck.id; name = "Oil change"; everyMeter = 50_000; everyMonths = 6; lastOn = addDays(today, -190); lastMeter = 580_000 })
         p.books.saveEvent(Tables.assetEvent.new(c) { assetId = truck.id; kind = "inspection"; date = addDays(today, -350); expiresOn = addDays(today, 15); costCents = 4_000 }, bank.id, true)
-        val text = "HARDWARE DEPOT\n400 Main St\n$today 10:32\nDECK SCREWS 3IN 2 @ 8.99 17.98\nPAINT ROLLER 6.49\nSUBTOTAL 24.47\nTAX 1.53\nTOTAL 26.00\nVISA 4242"
-        val receipt = p.books.suggest(c, text, "inbox", "demo").also { s.save(it) }
-        val img = BufferedImage(420, 460, BufferedImage.TYPE_INT_RGB).also { g -> g.createGraphics().run { color = Color.WHITE; fillRect(0, 0, 420, 460); color = Color.BLACK; font = Font(Font.MONOSPACED, Font.PLAIN, 17); text.lines().forEachIndexed { i, l -> drawString(l, 24, 50 + i * 40) } } }
-        val bytes = ByteArrayOutputStream().also { ImageIO.write(img, "png", it) }.toByteArray()
-        val file = Tables.attachment.new(c) { ownerTable = "receipt"; ownerId = receipt.id; name = "receipt.png"; mime = "image/png"; size = bytes.size.toLong(); sha256 = Auth.sha(bytes); date = today }
-        s.save(file)
-        runBlocking { s.addFile(p, c, file.id, bytes) }
+        val pickup = Tables.asset.new(c) { name = "Garcia's F-150"; partyId = garcia.id; make = "Ford"; model = "F-150"; this.year = "2016"; plate = "GRC 77"; serial = "1FTEW1EP5GFA00001"; meterUnit = "mi" }; s.save(pickup)
+        val repair = p.documents.new(c, DocType.INVOICE) { partyId = garcia.id; assetId = pickup.id; meter = 884_120; poNumber = "G-19"; status = "sent"; date = addDays(today, -6) }
+        p.documents.save(repair, listOf(Tables.line.new(c) { description = "Alternator"; partNumber = "FL3Z-10346-A"; unitPrice = 1_799_800; recalculate() }, Tables.line.new(c) { kind = "labor"; description = "Labor"; unit = "hr"; qty = 1500; unitPrice = 650_000; recalculate() }))
+        val check = "MARIA GARCIA                    1187\n14 Oak Lane      DATE $today\nPAY TO THE\nORDER OF  Olives Carpentry   $ 277.48\nTwo hundred seventy seven and 48/100 DOLLARS\nFIRST NATIONAL BANK\nMEMO truck repair\n021000021 000123456789 1187"
+        val ebay = "eBay\nOrder number: 12-34567-89012\n$today\nOEM Ford F-150 Alternator 2015-2018\nItem number: 144455566677\nQuantity: 1\nUS $89.99\nBrake pads front ceramic set\nItem number: 155566677788\nQuantity: 2\nUS $60.00\nSubtotal US $149.99\nShipping US $10.00\nOrder total US $159.99"
+        paper(shop, "check", check); paper(shop, "ebay", ebay)
+        paper(shop, "unclear", "J SMITH 88\nPAY TO THE ORDER OF Q Zzz 40.00\n$today\nForty and 00/100 dollars")
+        paper(shop, "receipt", "HARDWARE DEPOT\n400 Main St\n$today 10:32\nDECK SCREWS 3IN 2 @ 8.99 17.98\nPAINT ROLLER 6.49\nSUBTOTAL 24.47\nTAX 1.53\nTOTAL 26.00\nVISA 4242")
         s.saveLink(s.link(c)!!)
         p.sync(c)
+    }
+
+    private fun paper(shop: Shop, name: String, text: String) {
+        val p = shop.owner; val s = p.store; val c = shop.company
+        val receipt = p.books.suggest(c, text, "inbox", name).also { s.save(it) }
+        val img = BufferedImage(520, 60 + 40 * text.lines().size, BufferedImage.TYPE_INT_RGB).also { g -> g.createGraphics().run { color = Color.WHITE; fillRect(0, 0, 520, 60 + 40 * text.lines().size); color = Color.BLACK; font = Font(Font.MONOSPACED, Font.PLAIN, 17); text.lines().forEachIndexed { i, l -> drawString(l, 24, 50 + i * 40) } } }
+        val bytes = ByteArrayOutputStream().also { ImageIO.write(img, "png", it) }.toByteArray()
+        val file = Tables.attachment.new(c) { ownerTable = "receipt"; ownerId = receipt.id; this.name = "$name.png"; mime = "image/png"; size = bytes.size.toLong(); sha256 = Auth.sha(bytes); date = todayIso() }
+        s.save(file)
+        runBlocking { s.addFile(p, c, file.id, bytes) }
     }
 }

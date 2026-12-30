@@ -123,6 +123,29 @@ class AccessTest : Bench() {
     }
 
     @Test
+    fun aSaleTicksCustomerForThoseWhoCantChangeContacts() {
+        val shop = Shop()
+        val a = shop.owner
+        val acme = Tables.party.new(shop.company) { name = "Acme" }
+        a.store.save(acme); a.sync(shop.company)
+        val (e, _) = shop.hire("eddie", Role.Field.access)
+        val job = e.documents.new(shop.company, DocType.WORK_ORDER) { partyId = acme.id; title = "Roof"; poNumber = "77" }
+        e.documents.save(job, emptyList())
+        e.sync(shop.company)
+        assertEquals(0, e.store.refused(shop.company).size)
+        a.sync(shop.company)
+        assertEquals(listOf(true, false), a.store.get(Tables.party, acme.id)!!.let { listOf(it.isCustomer, it.isSupplier) })
+        assertEquals("77", a.store.get(Tables.document, job.id)!!.poNumber)
+        // Unticked by hand, it stays that way until the next sale.
+        a.store.save(a.store.get(Tables.party, acme.id)!!.apply { isCustomer = false }); a.sync(shop.company); e.sync(shop.company)
+        e.documents.save(e.store.get(Tables.document, job.id)!!.apply { title = "New roof" }, emptyList()); e.sync(shop.company); a.sync(shop.company)
+        assertEquals(false, a.store.get(Tables.party, acme.id)!!.isCustomer)
+        // Someone who only records time gets neither the vehicle nor the purchase order.
+        val (t, _) = shop.hire("tina", Role.TimeOnly.access)
+        assertEquals("", t.store.get(Tables.document, job.id)!!.poNumber)
+    }
+
+    @Test
     fun morePermissionsBringMoreAndTheLastOwnerStays() {
         val shop = Shop()
         val a = shop.owner

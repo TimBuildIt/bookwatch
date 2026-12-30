@@ -59,6 +59,12 @@ fun totalsOf(lines: List<Line>, taxPercent: Long, discount: Long): Totals {
 
 fun Line.recalculate(): Line = apply { amountCents = lineAmount(qty, unitPrice, markupPercent) }
 
+/** What a document is called in pickers and lists: what it is about and for whom, and its number last. */
+fun Document.label(party: String?): String {
+    val about = title.ifBlank { description.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(60).orEmpty() }
+    return listOf(about, party.orEmpty(), if (about.isEmpty()) date?.let(::shortDay).orEmpty() else "", number).filter { it.isNotBlank() }.joinToString(" · ")
+}
+
 class Documents(private val store: Store, private val today: () -> String) {
 
     fun lines(documentId: String): List<Line> = store.list(Tables.line, "document_id = ?", listOf(documentId), "position, created_at")
@@ -140,6 +146,7 @@ class Documents(private val store: Store, private val today: () -> String) {
         }
         lines.forEachIndexed { i, l -> l.documentId = doc.id; l.position = i.toLong(); store.save(l) }
         val t = totalsOf(lines, doc.taxPercent, doc.discountCents)
+        if (doc.title.isBlank()) doc.title = ReceiptParser.summary(lines.map { it.description to it.amountCents })
         doc.totalCents = t.total
         doc.taxCents = t.tax
         if (DocKind.of(doc.type).hasPayments) doc.status = paymentStatus(doc)
@@ -183,6 +190,9 @@ class Documents(private val store: Store, private val today: () -> String) {
                 taxRateId = doc.taxRateId
                 taxPercent = doc.taxPercent
                 discountCents = doc.discountCents
+                poNumber = doc.poNumber
+                meter = doc.meter
+                meterUnit = doc.meterUnit
             }
         }
         val lines = lines(doc.id).filter { (left[it.id] ?: 0) > 0 }.map { l ->

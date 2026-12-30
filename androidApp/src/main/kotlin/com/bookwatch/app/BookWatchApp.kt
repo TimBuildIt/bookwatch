@@ -61,6 +61,9 @@ class Core(val app: Application) {
     val books = Books(store, documents) { todayIso() }
     val reports = Reports(store, time)
     val reminders = Reminders(store, books, documents) { todayIso() }
+    val deleting = com.bookwatch.shared.domain.Deleting(store, documents, books, time)
+    /** Deletes what can be, and says what couldn't: one record that is in use doesn't keep the others. */
+    fun deleteAll(list: List<com.bookwatch.shared.schema.Entity>) = act({ problems: List<String> -> if (problems.isNotEmpty()) say(problems.take(2).joinToString(" ") + if (problems.size > 2) " And ${problems.size - 2} more." else "") }) { deleting.all(list) }
     val periods get() = Periods(TimeZone.currentSystemDefault(), settings.now.firstDayOfWeek)
 
     val device = Device(app)

@@ -53,12 +53,12 @@ fun MoreTab(rights: Rights) {
     @Composable fun go(title: String, detail: String, show: Boolean = true, page: @Composable () -> Unit) { if (show) { ListRow(title, detail, edge = MaterialTheme.colorScheme.secondary, modifier = Modifier.clickable { nav.open(page) }); HorizontalDivider() } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
 
-        go("Customers", "With their projects and work orders", rights.view(Area.Contacts)) { CustomersPage() }
+        go("People", "Customers and suppliers, with their vehicles, projects and work orders", rights.view(Area.Contacts)) { PeoplePage() }
         go("Projects", "What something cost", rights.view(Area.Projects)) { ProjectsPage() }
-        go("Purchasing", "Purchase orders, goods receipts, purchase invoices, suppliers", rights.view(Area.Purchasing)) { PurchasingPage() }
-        go("Receipts", "Pictures and PDFs to approve", rights.own(Area.Purchasing)) { ReceiptsPage() }
+        go("Purchasing", "Purchase orders, goods receipts, purchase invoices", rights.view(Area.Purchasing)) { PurchasingPage() }
+        go("Receipts", "Receipts, invoices and checks to approve", rights.own(Area.Purchasing)) { ReceiptsPage() }
         go("Inventory", "Items, prices and stock", rights.view(Area.Inventory)) { InventoryPage() }
-        go("Vehicles and assets", "Fuel, service, insurance, registration, property", rights.view(Area.Assets)) { AssetsPage() }
+        go("Vehicles and assets", "Yours and customers': fuel, service, work done, property", rights.view(Area.Assets)) { AssetsPage() }
         go("Settings", "Companies, servers, people, rates, how the app looks") { SettingsPage() }
     }
 }
@@ -66,7 +66,7 @@ fun MoreTab(rights: Rights) {
 @Composable
 private fun PurchasingPage() = ListScreen("Purchasing") {
     val rights = rememberRights(); val types = DocType.PURCHASING
-    TabbedPages(types.map { DocKind.of(it).plural } + "Suppliers") { i -> if (i < types.size) DocList(types[i], rights) else SuppliersList() }
+    TabbedPages(types.map { DocKind.of(it).plural }) { i -> DocList(types[i], rights) }
 }
 
 /** The very first screen: nothing exists yet. */
@@ -294,7 +294,7 @@ private fun CompanyEdit(id: String) {
 }
 
 @Composable
-private fun RatePage(id: String?, company: String) = RowPage(Tables.rate, id, company, "Rate", ready = { it.name.isNotBlank() && it.overtimePercent >= 100 }, inUse = { c, r -> if (listOf(Tables.party, Tables.document, Tables.company).any { t -> c.store.list(t, "rate_id = ?", listOf(r.id)).isNotEmpty() }) "Something still uses this rate. Pick another one there first." else null }) { f, r, _ ->
+private fun RatePage(id: String?, company: String) = RowPage(Tables.rate, id, company, "Rate", ready = { it.name.isNotBlank() && it.overtimePercent >= 100 }) { f, r, _ ->
     f.Text("Name", r::name); f.Money("Per hour", r::hourlyCents)
     val hours = remember(r) { object { fun get(v: Long?) = v?.let { it * 1000 / 60 }; fun set(v: Long?) = v?.let { it * 60 / 1000 } } }
     Side { f.Number("Overtime after … hours a day", 3, { hours.get(r.overtimeDailyMinutes) }, { r.overtimeDailyMinutes = hours.set(it) }, Modifier.weight(1f)); f.Number("… hours a week", 3, { hours.get(r.overtimeWeeklyMinutes) }, { r.overtimeWeeklyMinutes = hours.set(it) }, Modifier.weight(1f)) }

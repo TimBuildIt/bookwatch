@@ -56,12 +56,17 @@ class Billing(private val store: Store, private val documents: Documents, privat
         periods: Periods,
     ): InvoiceDraft {
         val first = orders.firstOrNull()
+        // The vehicle and purchase order go onto the invoice when all orders share them, and otherwise onto each order's lines.
+        val about = orders.associate { it.id to About(it.assetId, it.meter, it.meterUnit, it.poNumber) }
+        val shared = about.values.distinct().singleOrNull()
+        val apart = if (shared == null) about else emptyMap()
         val doc = documents.new(company, DocType.INVOICE, usualTax = false) {
             this.partyId = first?.partyId ?: partyId
             projectId = orders.map { it.projectId }.distinct().singleOrNull()
             title = orders.joinToString(", ") { it.title.ifBlank { it.number } }
             siteAddress = first?.siteAddress.orEmpty()
             sourceId = orders.singleOrNull()?.id
+            if (shared != null) { assetId = shared.assetId; meter = shared.meter; meterUnit = shared.meterUnit; poNumber = shared.poNumber }
             documents.setTax(this, first?.taxRateId ?: documents.usualTax(company, this.partyId))
         }
         val tax = store.get(Tables.taxRate, doc.taxRateId)
@@ -71,7 +76,7 @@ class Billing(private val store: Store, private val documents: Documents, privat
         val entries = if (entryIds != null) unbilledTime(company, "1=1", emptyList()).filter { it.id in entryIds }
         else if (orders.isNotEmpty()) unbilledTime(company, "work_order_id IN (${orders.joinToString { "?" }})", orders.map { it.id })
         else unbilledTime(company, "party_id = ?", listOf(partyId ?: ""))
-        labor(company, entries, style, periods).forEach { (line, ids) -> line.taxable = documents.taxed(tax, line); lines += line; timeLines[line.id] = ids }
+        entries.groupBy { apart[it.workOrderId] }.flatMap { (what, list) -> labor(company, list, style, periods).onEach { (line, _) -> what?.into(line) } }.sortedBy { it.first.date.orEmpty() }.forEach { (line, ids) -> line.taxable = documents.taxed(tax, line); lines += line; timeLines[line.id] = ids }
 
         orders.forEach { order ->
             val left = documents.remaining(order, DocType.INVOICE)
@@ -84,6 +89,7 @@ class Billing(private val store: Store, private val documents: Documents, privat
                     qty = left.getValue(l.id)
                     // What was ticked on the order stays, unless the order had no tax picked.
                     if (order.taxRateId == null) taxable = documents.taxed(tax, this)
+                    apart[order.id]?.into(this)
                     recalculate()
                 }
             }
@@ -99,6 +105,7 @@ class Billing(private val store: Store, private val documents: Documents, privat
                 unitCost = centsToPrice(t.amountCents)
                 markupPercent = purchaseMarkup
                 taxable = documents.taxed(tax, this)
+                apart[t.workOrderId]?.into(this)
                 recalculate()
             }
         }
@@ -133,6 +140,14 @@ class Billing(private val store: Store, private val documents: Documents, privat
             val fresh = store.get(Tables.document, o.id) ?: return@forEach
             val nothingLeft = documents.remaining(fresh, DocType.INVOICE).values.all { it <= 0 }
             if (nothingLeft && fresh.status != "cancelled") { fresh.status = "invoiced"; store.save(fresh) }
+        }
+    }
+
+    /** What a work order is for. A line that already says so itself keeps that. */
+    private data class About(val assetId: String?, val meter: Long?, val meterUnit: String, val poNumber: String) {
+        fun into(l: Line) {
+            if (l.assetId == null && assetId != null) { l.assetId = assetId; l.meter = meter; l.meterUnit = meterUnit }
+            if (l.poNumber.isEmpty()) l.poNumber = poNumber
         }
     }
 

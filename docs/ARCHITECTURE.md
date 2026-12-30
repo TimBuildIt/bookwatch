@@ -59,6 +59,18 @@ are passed on to it. Its data isn't copied into your database, and its server st
 
 **Reading receipts happens at home.** Tesseract on the server and ML Kit on the phone, both without a cloud service.
 
+**A receipt is any paper about money.** `ReceiptParser` reads the text and `Receipts` compares it with the books: which way
+the money went, who the other side is, which open invoice it pays and which inventory items are on it. The app and the server
+run the same code, with their own way of looking things up (`ReceiptFacts`). When a check doesn't show which way it went, it
+is left empty and a person has to say.
+
+**A vehicle's history is its documents.** `document.asset_id` says what a document as a whole is for, `line.asset_id` only
+what differs from that. An asset with a `party_id` belongs to that customer, without one it is ours. The work done on it and
+its meter are worked out from there (`Vehicles.kt`).
+
+**Customer and supplier are ticked by use.** `People.role` says what a row makes someone. The store does it when saving, and
+the server does it for people who may not change contacts.
+
 **Two containers.** Server and PostgreSQL, so the database can be updated, backed up and inspected with its own tools.
 
 ## Not there yet

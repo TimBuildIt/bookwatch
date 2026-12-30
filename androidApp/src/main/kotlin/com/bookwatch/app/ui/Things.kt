@@ -1,5 +1,14 @@
 package com.bookwatch.app.ui
 
+import com.bookwatch.app.ui.kit.FilterByAny
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.Icons
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.ui.platform.LocalContext
+import com.bookwatch.shared.domain.about
+import com.bookwatch.shared.domain.VehicleWork
+import com.bookwatch.shared.domain.People
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -24,88 +33,88 @@ import com.bookwatch.shared.store.link
 import com.bookwatch.shared.time.formatHm
 import kotlin.time.Duration.Companion.milliseconds
 
-// ---- Customers and suppliers
-
 @Composable
 fun ListScreen(title: String, content: @Composable () -> Unit) = PlainPage(title) { pad -> Box(Modifier.padding(pad)) { content() } }
 
-/** Customers with their projects and work orders inside: the left side of a row shows its details, the right side what belongs to it. */
+// ---- People: customers, suppliers, or both
+
+/** Sends one or several people as a contact file, which phones and mail programs can add to their address book. */
+fun shareContacts(core: Core, context: android.content.Context, people: List<Party>) {
+    if (people.isEmpty()) return
+    core.act({ _: Unit -> context.startActivity(core.reader.openWith(People.fileName(people), "text/x-vcard", People.vcards(people).encodeToByteArray(), true)) }) { }
+}
+
+private fun kinds(p: Party) = listOfNotNull(PickerOption("c", "Customer").takeIf { p.isCustomer }, PickerOption("s", "Supplier").takeIf { p.isSupplier })
+
+/** Everyone, with their vehicles, projects and work orders inside: the left side of a row shows its details, the right side what belongs to it. */
 @Composable
-fun CustomersPage() = ListScreen("Customers") {
-    val core = LocalCore.current; val nav = LocalNav.current; val co = LocalCompanies.current; val rights = rememberRights()
-    class Node(val p: Party, val projects: List<Project>, val orders: List<Document>)
-    val rows by load("party", "project", "document") { c ->
+fun PeoplePage() = ListScreen("People") {
+    val core = LocalCore.current; val nav = LocalNav.current; val co = LocalCompanies.current; val rights = rememberRights(); val context = LocalContext.current
+    class Node(val p: Party, val projects: List<Project>, val orders: List<Document>, val cars: List<Asset>)
+    val rows by load("party", "project", "document", "asset") { c ->
         val projects = c.store.of(Tables.project, c.companies()).groupBy { it.partyId }; val orders = c.store.of(Tables.document, c.companies(), "type = 'work_order'", order = "number DESC").groupBy { it.partyId }
-        c.store.of(Tables.party, c.companies(), "is_customer = 1").map { Node(it, projects[it.id].orEmpty(), orders[it.id].orEmpty()) }
+        val cars = c.store.of(Tables.asset, c.companies(), "party_id IS NOT NULL", order = "name").groupBy { it.partyId }
+        c.store.of(Tables.party, c.companies()).map { Node(it, projects[it.id].orEmpty(), orders[it.id].orEmpty(), cars[it.id].orEmpty()) }
     }
     var details by remember { mutableStateOf(setOf<String>()) }
     var open by remember { mutableStateOf(setOf<String>()) }
     fun Set<String>.flip(id: String) = if (id in this) this - id else this + id
     ListPage(
-        rows, "customers", "customers", { it.p.id }, { n -> listOf(n.p.name, n.p.contact, n.p.phone, n.p.email, n.p.address) + n.projects.map { it.name } + n.orders.map { "${it.number} ${it.title}" } },
-        listOf(SortBy("Name", false, { it.p.name }) { it.p.name.lowercase() }, SortBy("Newest", true, { day(local(it.p.createdAt).date.toString()) }) { it.p.createdAt }), company = { it.p.companyId }, filters = listOf(FilterBy("Archived", false) { if (it.p.archived) PickerOption("a", "Archived") else PickerOption("n", "In use") }),
-        onAdd = if (rights.edit(Area.Contacts)) ({ nav.forCompany(Area.Contacts) { c -> nav.open { PartyPage(null, c, true) } } }) else null,
-        onDelete = if (rights.edit(Area.Contacts)) ({ l -> core.act { core.store.tx { l.forEach { deleteParty(core, it.p) } } } }) else null,
-        onSide = { n, right -> if (right) open = open.flip(n.p.id) else details = details.flip(n.p.id) },
+        rows, "people", "people", { it.p.id }, { n -> listOf(n.p.name, n.p.contact, n.p.phone, n.p.email, n.p.address, n.p.accountNumber) + n.projects.map { it.name } + n.orders.map { "${it.number} ${it.title}" } + n.cars.map { it.about() } },
+        listOf(SortBy("Name", false, { it.p.name }) { it.p.name.lowercase() }, SortBy("Newest", true, { day(local(it.p.createdAt).date.toString()) }) { it.p.createdAt }), company = { it.p.companyId },
+        filters = listOf(FilterByAny("Customer or supplier", false) { n -> kinds(n.p).ifEmpty { listOf(PickerOption("n", "Neither yet")) } }, FilterBy("Archived", false) { if (it.p.archived) PickerOption("a", "Archived") else PickerOption("n", "In use") }),
+        onAdd = if (rights.edit(Area.Contacts)) ({ nav.forCompany(Area.Contacts) { c -> nav.open { PartyPage(null, c) } } }) else null, selectable = true,
+        onDelete = if (rights.edit(Area.Contacts)) ({ l -> core.deleteAll(l.map { it.p }) }) else null,
+        actions = { l, clear -> IconButton({ shareContacts(core, context, l.map { it.p }); clear() }) { Icon(Icons.Filled.Share, "Share as contacts") } },
+        onSide = { n, right -> if (right) open = open.flip(n.p.id) else details = details.flip(n.p.id) }, empty = "Add customers and suppliers with +. Which of the two someone is gets ticked by itself with the first sale or purchase.",
     ) { n ->
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(16.dp, 10.dp, 8.dp, 10.dp)) {
                     Text(n.p.name + if (n.p.archived) " (archived)" else "", fontWeight = FontWeight.SemiBold)
-                    Row(verticalAlignment = Alignment.CenterVertically) { Note(co.with(n.p.companyId, count(n.projects.size, "project"), count(n.orders.size, "work order"))); ExpandArrow(n.p.id in details, Modifier.size(18.dp)) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Note(co.with(n.p.companyId, *kinds(n.p).map { it.label }.toTypedArray(), count(n.cars.size, "vehicle"), count(n.projects.size, "project"), count(n.orders.size, "work order")), Modifier.weight(1f, false)); ExpandArrow(n.p.id in details, Modifier.size(18.dp))
+                    }
                 }
                 ExpandArrow(n.p.id in open, Modifier.padding(end = 12.dp))
             }
             if (n.p.id in details) Column(Modifier.padding(start = 28.dp, end = 16.dp, bottom = 10.dp)) {
                 listOf(n.p.contact, n.p.phone, n.p.email, n.p.address, n.p.notes).filter { it.isNotBlank() }.forEach { Text(it) }
-                Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp)) {
-                    if (rights.edit(Area.Contacts)) BigButton("Edit") { nav.open { PartyPage(n.p.id, n.p.companyId, true) } }
+                FlowRow(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp)) {
+                    if (rights.edit(Area.Contacts)) BigButton("Edit") { nav.open { PartyPage(n.p.id, n.p.companyId) } }
                     if (rights.edit(Area.Sales)) BigButton("Invoice", MaterialTheme.colorScheme.primary) { nav.open { InvoiceBuilder(n.p.companyId, n.p.id, emptySet(), emptySet()) } }
+                    if (rights.edit(Area.Assets)) BigButton("Add vehicle", MaterialTheme.colorScheme.tertiary) { nav.open { AssetEdit(null, n.p.companyId, owner = n.p.id) } }
+                    BigButton("Share") { shareContacts(core, context, listOf(n.p)) }
                 }
             }
             if (n.p.id in open) Column(Modifier.padding(start = 20.dp)) {
-                @Composable fun order(o: Document) = ListRow(title(o)!!, "", "", DocKind.WorkOrder.statusLabel(o.status), statusColor(o.status), modifier = Modifier.clickable { nav.open { DocPage(o.id) } })
+                @Composable fun order(o: Document) = ListRow(o.title.ifBlank { title(o)!! }, o.number, "", DocKind.WorkOrder.statusLabel(o.status), statusColor(o.status), modifier = Modifier.clickable { nav.open { DocPage(o.id) } })
+                n.cars.forEach { a -> ListRow(a.name, a.about(false), edge = MaterialTheme.colorScheme.tertiary, modifier = Modifier.clickable { nav.open { AssetPage(a.id) } }) }
                 n.projects.forEach { p ->
                     val inside = n.orders.filter { it.projectId == p.id }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f).clickable { nav.open { ProjectPage(p.id) } }) { ListRow(p.name, count(inside.size, "work order"), edge = MaterialTheme.colorScheme.secondary) }
+                        Box(Modifier.weight(1f).clickable { nav.open { ProjectPage(p.id) } }) { ListRow(p.name, count(inside.size, "work order").orEmpty(), edge = MaterialTheme.colorScheme.secondary) }
                         IconButton({ open = open.flip(p.id) }) { ExpandArrow(p.id in open, contentDescription = "Work orders") }
                     }
                     if (p.id in open) Column(Modifier.padding(start = 20.dp)) { inside.forEach { order(it) } }
                 }
                 n.orders.filter { o -> n.projects.none { it.id == o.projectId } }.forEach { order(it) }
-                if (n.projects.isEmpty() && n.orders.isEmpty()) Note("No projects or work orders yet.", Modifier.padding(12.dp))
+                if (n.projects.isEmpty() && n.orders.isEmpty() && n.cars.isEmpty()) Note("No vehicles, projects or work orders yet.", Modifier.padding(12.dp))
             }
         }
     }
 }
-private fun count(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}"
-
-private fun deleteParty(core: Core, p: Party) {
-    used(core, p.id, Tables.document to "party_id", Tables.txn to "party_id", Tables.timeEntry to "party_id", Tables.project to "party_id", Tables.assetEvent to "party_id", Tables.itemVendor to "party_id")?.let { throw BookException("${p.name}: $it") }
-    core.store.delete(p)
-}
+private fun count(n: Int, what: String) = if (n == 0) null else "$n $what${if (n == 1) "" else "s"}"
 
 @Composable
-fun SuppliersList() {
-    val core = LocalCore.current; val nav = LocalNav.current; val co = LocalCompanies.current; val rights = rememberRights()
-    val rows by load("party") { c -> c.store.of(Tables.party, c.companies(), "is_supplier = 1") }
-    ListPage(
-        rows, "suppliers", "suppliers", { it.id }, { listOf(it.name, it.contact, it.phone, it.email, it.address, it.accountNumber) }, listOf(SortBy("Name", false, { it.name }) { it.name.lowercase() }), company = { it.companyId },
-        filters = listOf(FilterBy("Archived", false) { if (it.archived) PickerOption("a", "Archived") else PickerOption("n", "In use") }),
-        onAdd = if (rights.edit(Area.Contacts)) ({ nav.forCompany(Area.Contacts) { c -> nav.open { PartyPage(null, c, false) } } }) else null,
-        onDelete = if (rights.edit(Area.Contacts)) ({ l -> core.act { core.store.tx { l.forEach { deleteParty(core, it) } } } }) else null, onOpen = { nav.open { PartyPage(it.id, it.companyId, false) } },
-    ) { p -> ListRow(p.name + if (p.archived) " (archived)" else "", co.with(p.companyId, p.contact, p.phone), "", p.accountNumber) }
-}
-
-@Composable
-private fun PartyPage(id: String?, company: String, customer: Boolean) {
-    val rights = rememberRights()
-    RowPage(Tables.party, id, company, if (customer) "Customer" else "Supplier", { it.isCustomer = customer; it.isSupplier = !customer }, { it.name.isNotBlank() }, inUse = { c, p -> used(c, p.id, Tables.document to "party_id", Tables.txn to "party_id", Tables.timeEntry to "party_id", Tables.project to "party_id", Tables.assetEvent to "party_id", Tables.itemVendor to "party_id") }) { f, p, k ->
+fun PartyPage(id: String?, company: String) {
+    val rights = rememberRights(); val core = LocalCore.current
+    RowPage(Tables.party, id, company, "Person or business", ready = { it.name.isNotBlank() }) { f, p, k ->
         f.Text("Name", p::name, caps = KeyboardCapitalization.Words); f.Text("Contact person", p::contact, caps = KeyboardCapitalization.Words)
         Side { f.Text("Phone", p::phone, Modifier.weight(1f), type = KeyboardType.Phone); f.Text("Email", p::email, Modifier.weight(1f), type = KeyboardType.Email) }
         f.Text("Address", p::address, lines = 2); f.Text("Website", p::website, type = KeyboardType.Uri)
         Side { f.Check("Customer", p::isCustomer, Modifier.weight(1f)); f.Check("Supplier", p::isSupplier, Modifier.weight(1f)) }
+        Note("These get ticked by themselves with the first sale or purchase.")
         if (p.isCustomer) { if (rights.view(Area.Sales)) f.Pick("Hourly rate", k.rates, p::rateId, none = "The company's usual", was = k.was(Tables.rate, p.rateId)); f.Check("Pays no sales tax", p::taxExempt); if (rights.view(Area.Sales) && k.taxes.isNotEmpty()) f.Pick("Sales tax", k.taxes, p::taxRateId, none = "The company's usual", was = k.was(Tables.taxRate, p.taxRateId)) }
         if (p.isSupplier) { f.Text("Our account number there", p::accountNumber); if (rights.view(Area.Money)) f.Pick("Usual category", k.categoryOptions(false), p::categoryId, was = k.was(Tables.category, p.categoryId)) }
         f.Optional("Days to pay (empty: as usual)", 0, p::dueDays); f.Text("Notes", p::notes, lines = 2); f.Check("Archived", p::archived)
@@ -120,19 +129,19 @@ fun sellPrice(i: Item) = if (i.markupPercent != 0L) i.costPrice + roundDiv(i.cos
 @Composable
 fun InventoryPage() = ListScreen("Inventory") {
     val core = LocalCore.current; val nav = LocalNav.current; val co = LocalCompanies.current; val rights = rememberRights()
+    val sold by load("item_vendor", "party") { c -> val names = c.store.of(Tables.party, c.companies()).associate { it.id to it.name }; c.store.of(Tables.itemVendor, c.companies()).groupBy({ it.itemId }) { PickerOption(it.partyId, names[it.partyId] ?: "?") } }
     val rows by load("item", "line", "document", "txn_split", "stock_move", "_link") { c -> c.companies().flatMap { id -> val s = c.books.stock(id); c.store.of(Tables.item, listOf(id)).map { it to (s[it.id] ?: 0) } } }
     ListPage(
         rows, "items", "items", { it.first.id }, { (i, _) -> listOf(i.name, i.description, i.partNumber, i.barcode, i.size, i.category, i.location) },
-        listOf(SortBy("Name", false, { it.first.name }) { it.first.name.lowercase() }, SortBy("In stock", false, { formatQty(it.second) }) { it.second }, SortBy("Price", true, { formatPrice(sellPrice(it.first)) }) { sellPrice(it.first) }), company = { it.first.companyId },
-        filters = listOf(FilterBy("Group") { r -> r.first.category.takeIf { it.isNotBlank() }?.let { PickerOption(it, it) } }, FilterBy("Stock", false) { (i, q) -> if (i.trackStock && i.minQty > 0 && q < i.minQty) PickerOption("l", "Running low") else PickerOption("o", "Enough") }),
+        listOf(SortBy("Name", false, { it.first.name }) { it.first.name.lowercase() }, SortBy("In stock", false, { formatQty(it.second) }) { it.second }, SortBy("Price", true, { formatPrice(sellPrice(it.first)) }) { sellPrice(it.first) }, SortBy("Part number", false, { it.first.partNumber }) { it.first.partNumber.ifBlank { "~" } }), company = { it.first.companyId },
+        filters = listOf(FilterBy("Group") { r -> r.first.category.takeIf { it.isNotBlank() }?.let { PickerOption(it, it) } }, FilterByAny("Supplier") { r -> sold?.get(r.first.id).orEmpty() }, FilterBy("Stock", false) { (i, q) -> if (!i.trackStock) PickerOption("u", "Not counted") else if (q <= 0) PickerOption("n", "None left") else if (i.minQty > 0 && q < i.minQty) PickerOption("l", "Running low") else PickerOption("o", "In stock") }, FilterBy("Archived", false) { if (it.first.archived) PickerOption("a", "Archived") else PickerOption("n", "In use") }),
         onAdd = if (rights.edit(Area.Inventory)) ({ nav.forCompany(Area.Inventory) { c -> nav.open { ItemPage(null, c) } } }) else null,
-        onDelete = if (rights.edit(Area.Inventory)) ({ l -> core.act { core.store.tx { l.forEach { (i, _) -> itemUsed(core, i)?.let { throw BookException("${i.name}: $it") }; core.store.delete(i) } } } }) else null, onOpen = { nav.open { ItemPage(it.first.id, it.first.companyId) } },
+        onDelete = if (rights.edit(Area.Inventory)) ({ l -> core.deleteAll(l.map { it.first }) }) else null, onOpen = { nav.open { ItemPage(it.first.id, it.first.companyId) } },
     ) { (i, q) ->
         val low = i.trackStock && i.minQty > 0 && q < i.minQty
         ListRow(listOf(i.name, i.size).filter { it.isNotBlank() }.joinToString(", ") + if (i.archived) " (archived)" else "", co.with(i.companyId, i.partNumber, i.category, i.location), if (i.trackStock) "${formatQty(q)} ${i.unit}" else "", formatPrice(sellPrice(i), co.sign(i.companyId)), if (low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary, if (low) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified)
     }
 }
-private fun itemUsed(c: Core, i: Item) = used(c, i.id, Tables.line to "item_id", Tables.txnSplit to "item_id")
 
 @Composable
 fun ItemPage(id: String?, company: String) {
@@ -140,7 +149,7 @@ fun ItemPage(id: String?, company: String) {
     class V(val v: ItemVendor, val name: String)
     val vendors by load("item_vendor", "party", key = id) { c -> if (id == null) emptyList() else c.store.list(Tables.itemVendor, "item_id = ?", listOf(id), "price").map { V(it, c.store.get(Tables.party, it.partyId)?.name ?: "?") } }
     val stock by load("line", "document", "txn_split", "stock_move", key = id) { c -> c.books.stock(company)[id] ?: 0 }
-    RowPage(Tables.item, id, company, "Item", ready = { it.name.isNotBlank() }, inUse = ::itemUsed) { f, i, _ ->
+    RowPage(Tables.item, id, company, "Item", ready = { it.name.isNotBlank() }) { f, i, _ ->
         f.Text("Name", i::name); f.Text("Description", i::description, lines = 2)
         Side { f.Text("Our part number", i::partNumber, Modifier.weight(1f), caps = KeyboardCapitalization.Characters); f.Text("Barcode", i::barcode, Modifier.weight(1f), type = KeyboardType.Number) }
         Side { f.Text("Size", i::size, Modifier.weight(1f)); f.Text("Weight", i::weight, Modifier.weight(1f)); f.Text("Unit", i::unit, Modifier.weight(1f), caps = KeyboardCapitalization.None) }
@@ -161,7 +170,7 @@ fun ItemPage(id: String?, company: String) {
 @Composable
 private fun VendorPage(id: String?, item: String, company: String) = RowPage(Tables.itemVendor, id, company, "Supplier price", { it.itemId = item; it.lastOn = todayIso() }, { it.partyId.isNotBlank() }) { f, v, k ->
     val pick = remember(v) { object { var id: String? get() = v.partyId.ifBlank { null }; set(x) { v.partyId = x.orEmpty() } } }
-    f.Pick("Supplier", k.suppliers, pick::id, none = null, was = k.was(Tables.party, v.partyId), onAdd = { v.partyId = k.addParty(it, false) })
+    f.Pick("Supplier", k.suppliers, pick::id, none = null, was = k.was(Tables.party, v.partyId), onAdd = { v.partyId = k.addParty(it) })
     f.Text("Their part number", v::partNumber, caps = KeyboardCapitalization.Characters); f.Number("Price each", 4, v::price); f.Day("As of", v::lastOn)
 }
 
@@ -184,18 +193,22 @@ fun addFuel(core: Core, nav: Nav) = core.act({ list: List<Asset> ->
 
 @Composable
 fun AssetsPage() = ListScreen("Vehicles and assets") {
-    val nav = LocalNav.current; val co = LocalCompanies.current; val rights = rememberRights(); val kinds = ASSETS.toMap()
+    val core = LocalCore.current; val nav = LocalNav.current; val co = LocalCompanies.current; val rights = rememberRights(); val kinds = ASSETS.toMap()
+    val names by load("party") { c -> c.store.of(Tables.party, c.companies()).associate { it.id to it.name } }
     val rows by load("asset") { c -> c.store.of(Tables.asset, c.companies()) }
+    fun owner(a: Asset) = a.partyId?.let { names?.get(it) ?: "?" }
     ListPage(
-        rows, "assets", "assets", { it.id }, { listOf(it.name, it.make, it.model, it.year, it.plate, it.serial, it.location) }, listOf(SortBy("Name", false, { it.name }) { it.name.lowercase() }, SortBy("Bought", true, { day(it.purchasedOn) }) { it.purchasedOn ?: "" }), company = { it.companyId },
-        filters = listOf(FilterBy("Kind", false) { PickerOption(it.category, kinds[it.category] ?: it.category) }), onAdd = if (rights.edit(Area.Assets)) ({ nav.forCompany(Area.Assets) { c -> nav.open { AssetEdit(null, c) } } }) else null, onOpen = { nav.open { AssetPage(it.id) } }, empty = "Add vehicles, buildings, equipment and tools with +.",
-    ) { a -> ListRow(a.name + if (a.archived) " (gone)" else "", co.with(a.companyId, listOf(a.year, a.make, a.model).filter { it.isNotBlank() }.joinToString(" "), a.plate, a.location), "", kinds[a.category] ?: a.category, if (a.archived) null else MaterialTheme.colorScheme.secondary) }
+        rows, "assets", "vehicles and assets", { it.id }, { listOf(it.name, it.make, it.model, it.year, it.plate, it.serial, it.location, owner(it)) },
+        listOf(SortBy("Name", false, { it.name }) { it.name.lowercase() }, SortBy("Owner", false, { owner(it) ?: "Ours" }) { owner(it)?.lowercase() ?: "" }, SortBy("Make", false, { it.make }) { it.make.lowercase() }, SortBy("Bought", true, { day(it.purchasedOn) }) { it.purchasedOn ?: "" }), company = { it.companyId },
+        onDelete = if (rights.edit(Area.Assets)) ({ l -> core.deleteAll(l) }) else null,
+        filters = listOf(FilterBy("Belongs to") { a -> PickerOption(a.partyId ?: "us", owner(a) ?: "Us") }, FilterBy("Kind", false) { PickerOption(it.category, kinds[it.category] ?: it.category) }, FilterBy("Make") { a -> a.make.takeIf { it.isNotBlank() }?.let { PickerOption(it, it) } }, FilterBy("Gone", false) { if (it.archived) PickerOption("g", "Sold or gone") else PickerOption("n", "In use") }), onAdd = if (rights.edit(Area.Assets)) ({ nav.forCompany(Area.Assets) { c -> nav.open { AssetEdit(null, c) } } }) else null, onOpen = { nav.open { AssetPage(it.id) } }, empty = "Add your vehicles, buildings, equipment and tools with +, and the vehicles of customers you work on.",
+    ) { a -> ListRow(a.name + if (a.archived) " (gone)" else "", co.with(a.companyId, a.about(name = false, serial = false), a.location), owner(a).orEmpty(), kinds[a.category] ?: a.category, if (a.archived) null else if (a.partyId != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary) }
 }
 
 @Composable
-private fun AssetEdit(id: String?, company: String, usual: String = LocalCompanies.current.units(company).distance) = RowPage(Tables.asset, id, company, "Asset", { it.meterUnit = usual }, { it.name.isNotBlank() }, inUse = { c, a -> used(c, a.id, Tables.assetEvent to "asset_id", Tables.txn to "asset_id") }, onDeleted = {}) { f, a, _ ->
+fun AssetEdit(id: String?, company: String, owner: String? = null, usual: String = LocalCompanies.current.units(company).distance) = RowPage(Tables.asset, id, company, "Vehicle or asset", { it.meterUnit = usual; it.partyId = owner }, { it.name.isNotBlank() }) { f, a, k ->
     val vehicle = a.category == "vehicle" || a.category == "trailer"
-    f.Text("Name", a::name); f.Choice("Kind", ASSETS, a::category)
+    f.Text("Name", a::name); f.Pick("Belongs to", k.customers, a::partyId, none = "Us", was = k.was(Tables.party, a.partyId), onAdd = if (mayAdd(company, Area.Contacts)) ({ a.partyId = k.addParty(it) }) else null); f.Choice("Kind", ASSETS, a::category)
     if (a.category != "property") { Side { f.Text("Make", a::make, Modifier.weight(1f)); f.Text("Model", a::model, Modifier.weight(1f)); f.Text("Year", a::year, Modifier.weight(0.7f), type = KeyboardType.Number) }; f.Text(if (vehicle) "VIN" else "Serial number", a::serial, caps = KeyboardCapitalization.Characters) }
     if (vehicle) f.Text("License plate", a::plate, caps = KeyboardCapitalization.Characters)
     f.Text(if (a.category == "property") "Address" else "Where it is", a::location)
@@ -209,20 +222,34 @@ private fun meter(v: Long?, unit: String) = v?.let { "%,d".format(it / 10) + (if
 @Composable
 fun AssetPage(id: String) {
     val nav = LocalNav.current; val co = LocalCompanies.current
-    class All(val a: Asset, val events: List<AssetEvent>, val plans: List<ServicePlan>, val economy: Map<String, Long>, val units: Units, val at: Long?, val edit: Boolean, val with: Map<String, String>)
-    val all by load("asset", "asset_event", "service_plan", "party", key = id) { c ->
+    class All(val a: Asset, val events: List<AssetEvent>, val plans: List<ServicePlan>, val economy: Map<String, Long>, val units: Units, val at: Long?, val edit: Boolean, val with: Map<String, String>, val owner: Party?, val work: List<VehicleWork>, val bill: Boolean, val job: Boolean)
+    val all by load("asset", "asset_event", "service_plan", "party", "document", "line", key = id) { c ->
         val a = c.store.get(Tables.asset, id)!!; val e = c.books.events(id); val units = Units.of(c.store.get(Tables.company, a.companyId))
-        All(a, e, c.store.list(Tables.servicePlan, "asset_id = ?", listOf(id)), Books.economy(e, a.meterUnit, units), units, Books.currentMeter(e), c.can(a.companyId, Area.Assets), e.mapNotNull { it.partyId }.distinct().associateWith { c.store.get(Tables.party, it)?.name.orEmpty() })
+        All(a, e, c.store.list(Tables.servicePlan, "asset_id = ?", listOf(id)), Books.economy(e, a.meterUnit, units), units, c.books.vehicles.meter(a, e), c.can(a.companyId, Area.Assets), e.mapNotNull { it.partyId }.distinct().associateWith { c.store.get(Tables.party, it)?.name.orEmpty() },
+            c.store.get(Tables.party, a.partyId), c.books.vehicles.work(a), c.can(a.companyId, Area.Sales), c.can(a.companyId, Area.Work))
     }
     val f = all ?: return Loading(); val a = f.a; val c = a.companyId; val unit = a.meterUnit; val today = todayIso(); val per = Books.economyUnit(unit, f.units)
     PlainPage(a.name, actions = { if (f.edit) TextButton({ nav.open { AssetEdit(id, c) } }) { Text("Edit") } }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
-            Note(co.with(c, listOf(a.year, a.make, a.model).filter { it.isNotBlank() }.joinToString(" "), a.plate, a.serial, a.location))
+            f.owner?.let { Text("Belongs to ${it.name}", fontWeight = FontWeight.SemiBold) }
+            Note(co.with(c, a.about(name = false), a.location))
+            if (f.bill || f.job) Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp)) {
+                if (f.bill) BigButton("New invoice", MaterialTheme.colorScheme.primary) { nav.open { NewDoc(c, DocType.INVOICE, a) } }
+                if (f.job) BigButton("New work order", MaterialTheme.colorScheme.primary) { nav.open { NewDoc(c, DocType.WORK_ORDER, a) } }
+            }
             val economy = f.economy.values.toList()
             Tiles(
                 f.at?.let { Tile(meter(it, unit), "Meter") }, economy.lastOrNull()?.let { Tile("${it / 10}.${it % 10}", "Last $per") }, if (economy.isEmpty()) null else roundDiv(economy.sum(), economy.size.toLong()).let { Tile("${it / 10}.${it % 10}", "Average $per") },
-                Tile(co.cash(c, f.events.filter { it.date.startsWith(today.take(4)) }.sumOf { it.costCents }), "Spent this year"), modifier = Modifier.padding(vertical = 6.dp),
+                Tile(co.cash(c, f.events.filter { it.date.startsWith(today.take(4)) }.sumOf { it.costCents }), "Spent this year"),
+                f.work.filter { it.document.type == DocType.INVOICE && it.document.status !in listOf("draft", "cancelled") }.sumOf { it.cents }.takeIf { it != 0L }?.let { Tile(co.cash(c, it), "Invoiced, before tax") }, modifier = Modifier.padding(vertical = 6.dp),
             )
+            if (f.work.isNotEmpty()) Section("Invoices and work") {
+                f.work.forEachIndexed { i, w ->
+                    if (i > 0) HorizontalDivider()
+                    val d = w.document; val kind = DocKind.of(d.type)
+                    ListRow(d.title.ifBlank { w.lines.joinToString(", ") { it.description.lines().first() }.ifBlank { d.number } }, listOf("${kind.label} ${d.number}", day(d.date), meter(w.meter, unit)).filter { it.isNotBlank() }.joinToString(" · "), if (w.cents != 0L) co.cash(c, w.cents) else "", kind.statusLabel(d.status), statusColor(d.status), modifier = Modifier.clickable { nav.open { DocPage(d.id) } })
+                }
+            }
             if (f.edit) Section("Add") { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { EventKind.ALL.filter { it != EventKind.FUEL || unit.isNotEmpty() }.forEach { kind -> BigButton(Books.eventLabel(kind), if (kind == EventKind.FUEL) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary) { nav.open { EventPage(null, id, c, kind) } } } } }
             Section("Regular service", action = { if (f.edit) TextButton({ nav.open { PlanPage(null, a) } }) { Text("Add") } }) {
                 f.plans.forEach { p ->
@@ -259,7 +286,7 @@ private fun EventPage(id: String?, asset: String, company: String, kind: String)
     class M(val e: AssetEvent, var account: String?, val money: Boolean, val plans: List<PickerOption>, val a: Asset, val at: Long?)
     val m = once(id ?: "new") { c ->
         val e = id?.let { c.store.get(Tables.assetEvent, it) } ?: Tables.assetEvent.new(company) { assetId = asset; this.kind = kind; date = todayIso(); fuelUnit = Units.of(c.store.get(Tables.company, company)).fuel }
-        M(e, c.store.get(Tables.txn, e.txnId)?.accountId ?: c.store.get(Tables.company, company)?.moneyAccountId, c.can(company, Area.Money), c.store.list(Tables.servicePlan, "asset_id = ?", listOf(asset)).map { PickerOption(it.id, it.name) }, c.store.get(Tables.asset, asset)!!, Books.currentMeter(c.books.events(asset)))
+        M(e, c.store.get(Tables.txn, e.txnId)?.accountId ?: c.store.get(Tables.company, company)?.moneyAccountId, c.can(company, Area.Money), c.store.list(Tables.servicePlan, "asset_id = ?", listOf(asset)).map { PickerOption(it.id, it.name) }, c.store.get(Tables.asset, asset)!!, c.books.vehicles.meter(c.store.get(Tables.asset, asset)!!, c.books.events(asset)))
     }
     if (k == null || m == null) return Loading()
     val e = m.e; val fuel = kind == EventKind.FUEL; val unit = m.a.meterUnit
@@ -272,7 +299,7 @@ private fun EventPage(id: String?, asset: String, company: String, kind: String)
         Side { form.On("Date", e::date, Modifier.weight(1f)); if (unit.isNotEmpty()) form.Optional("Meter, $unit", 1, e::meter, Modifier.weight(1f)) }
         if (unit.isNotEmpty() && m.at != null) Note("Last known: ${meter(m.at, unit)}")
         if (fuel) { Side { form.Number(Units.many(e.fuelUnit).replaceFirstChar(Char::uppercase), 3, e::qty, Modifier.weight(1f)); form.Money("Cost", e::costCents, Modifier.weight(1f)) }; if (e.qty > 0 && e.costCents > 0) Note("${formatPrice(roundDiv(e.costCents * 100_000, e.qty), co.sign(company))} a ${Units.one(e.fuelUnit)}"); form.Check("Filled up", e::fullTank) } else form.Money("Cost", e::costCents)
-        form.Pick(if (fuel) "Station" else "With whom", k.suppliers, e::partyId, was = k.was(Tables.party, e.partyId), onAdd = if (mayAdd(company, Area.Contacts)) ({ e.partyId = k.addParty(it, false) }) else null)
+        form.Pick(if (fuel) "Station" else "With whom", k.suppliers, e::partyId, was = k.was(Tables.party, e.partyId), onAdd = if (mayAdd(company, Area.Contacts)) ({ e.partyId = k.addParty(it) }) else null)
         if (m.money) form.Pick("Paid from", k.accounts, m::account, was = k.was(Tables.moneyAccount, m.account))
         if (kind in listOf(EventKind.INSURANCE, EventKind.REGISTRATION, EventKind.INSPECTION, EventKind.TAX, EventKind.WARRANTY)) form.Day(if (kind == EventKind.TAX) "Next due" else "Runs out", e::expiresOn)
         if (kind == EventKind.SERVICE && m.plans.isNotEmpty()) form.Pick("Which regular service", m.plans, e::planId)
@@ -285,17 +312,18 @@ private fun EventPage(id: String?, asset: String, company: String, kind: String)
 
 @Composable
 fun ProjectsPage() = ListScreen("Projects") {
-    val nav = LocalNav.current; val co = LocalCompanies.current; val rights = rememberRights()
+    val core = LocalCore.current; val nav = LocalNav.current; val co = LocalCompanies.current; val rights = rememberRights()
     val rows by load("project", "party") { c -> c.store.of(Tables.project, c.companies()).map { it to c.store.get(Tables.party, it.partyId)?.name } }
     ListPage(
-        rows, "projects", "projects", { it.first.id }, { listOf(it.first.name, it.second, it.first.notes) }, listOf(SortBy("Name", false, { it.first.name }) { it.first.name.lowercase() }, SortBy("Due", false, { day(it.first.dueOn) }) { it.first.dueOn ?: "9" }), company = { it.first.companyId },
+        rows, "projects", "projects", { it.first.id }, { listOf(it.first.name, it.second, it.first.notes) }, listOf(SortBy("Name", false, { it.first.name }) { it.first.name.lowercase() }, SortBy("Due", false, { day(it.first.dueOn) }) { it.first.dueOn ?: "9" }, SortBy("Customer", false, { it.second }) { it.second?.lowercase() ?: "~" }, SortBy("Budget", true, { co.cash(it.first.companyId, it.first.budgetCents) }) { it.first.budgetCents }), company = { it.first.companyId },
+        onDelete = if (rights.edit(Area.Projects)) ({ l -> core.deleteAll(l.map { it.first }) }) else null,
         filters = listOf(FilterBy("Customer") { r -> r.first.partyId?.let { PickerOption(it, r.second ?: "?") } }, FilterBy("Status", false) { if (it.first.status == "closed") PickerOption("c", "Finished") else PickerOption("a", "Active") }),
         onAdd = if (rights.edit(Area.Projects)) ({ nav.forCompany(Area.Projects) { c -> nav.open { ProjectEdit(null, c) } } }) else null, onOpen = { nav.open { ProjectPage(it.first.id) } }, empty = "A project groups work orders and purchases to see what something cost.",
     ) { (p, party) -> ListRow(p.name + if (p.archived) " (archived)" else "", co.with(p.companyId, party), if (p.budgetCents > 0) co.cash(p.companyId, p.budgetCents) else "", p.dueOn?.let { "Due ${day(it)}" }.orEmpty(), statusColor(p.status)) }
 }
 
 @Composable
-private fun ProjectEdit(id: String?, company: String) = RowPage(Tables.project, id, company, "Project", ready = { it.name.isNotBlank() }, inUse = { c, p -> used(c, p.id, Tables.document to "project_id", Tables.txn to "project_id", Tables.timeEntry to "project_id") }) { f, p, k ->
+private fun ProjectEdit(id: String?, company: String) = RowPage(Tables.project, id, company, "Project", ready = { it.name.isNotBlank() }) { f, p, k ->
     f.Text("Name", p::name); f.Pick("Customer", k.customers, p::partyId, was = k.was(Tables.party, p.partyId))
     Side { f.Choice("Status", listOf("active" to "Active", "closed" to "Finished"), p::status, Modifier.weight(1f)); f.Money("Budget", p::budgetCents, Modifier.weight(1f)) }
     Side { f.Day("Start", p::startOn, Modifier.weight(1f)); f.Day("Due", p::dueOn, Modifier.weight(1f)) }
@@ -321,7 +349,7 @@ fun ProjectPage(id: String) {
             )
             if (f.money && f.cost.labor == 0L && f.cost.hoursMillis > 0) Note("Labor counts once you enter what people are paid (Settings, company, People).")
             Section("Quotes, work orders, invoices, purchases") {
-                f.docs.forEach { d -> ListRow("${DocKind.of(d.type).label} ${d.number}", d.title, if (d.totalCents != 0L) co.cash(c, d.totalCents) else "", DocKind.of(d.type).statusLabel(d.status), statusColor(d.status), modifier = Modifier.clickable { nav.open { DocPage(d.id) } }) }
+                f.docs.forEach { d -> ListRow(d.title.ifBlank { title(d)!! }, "${DocKind.of(d.type).label} ${d.number}", if (d.totalCents != 0L) co.cash(c, d.totalCents) else "", DocKind.of(d.type).statusLabel(d.status), statusColor(d.status), modifier = Modifier.clickable { nav.open { DocPage(d.id) } }) }
                 if (f.docs.isEmpty()) Note("None yet.")
             }
             if (f.money) Section("Income and expenses") { f.txns.forEach { t -> ListRow(t.memo.ifBlank { "Expense" }, day(t.date), co.cash(c, signed(t)), modifier = Modifier.clickable { nav.open { TxnPage(t, c, t.type) } }) }; if (f.txns.isEmpty()) Note("None yet.") }

@@ -12,7 +12,7 @@ enum class Area(val key: String, val label: String, val hint: String) {
     Inventory("inventory", "Inventory", ""),
     Assets("assets", "Vehicles and assets", ""),
     Projects("projects", "Projects", ""),
-    Contacts("contacts", "Customers and suppliers", "Without it only names show"),
+    Contacts("contacts", "People: customers and suppliers", "Without it only names show"),
     Admin("admin", "Company and people", "Can change settings and permissions"),
 }
 
@@ -147,7 +147,7 @@ class Access(private val levels: Map<Area, Level>, val memberId: String?) {
         private val OWNERS = setOf("company", "document", "txn", "receipt", "asset", "asset_event", "item", "project", "time_entry", "party")
         private val PARTY_DETAILS = setOf("contact", "phone", "email", "website", "address", "account_number", "notes", "due_days", "tax_exempt", "tax_rate_id", "rate_id", "category_id")
         private val DOCUMENT_MONEY = setOf("rate_id", "tax_rate_id", "tax_percent", "discount_cents", "total_cents", "tax_cents", "terms")
-        private val WORK_ORDER_DETAILS = DOCUMENT_MONEY + setOf("description", "notes", "site_address", "asset_id", "source_id", "their_number")
+        private val WORK_ORDER_DETAILS = DOCUMENT_MONEY + setOf("description", "notes", "site_address", "asset_id", "source_id", "their_number", "po_number", "meter", "meter_unit")
         private val LINE_MONEY = setOf("unit_price", "unit_cost", "markup_percent", "amount_cents", "taxable", "category_id", "source_txn_id")
         private val TIME_MONEY = setOf("rate_id", "rate_cents", "overtime_daily_minutes", "overtime_weekly_minutes", "overtime_percent", "mileage_price", "locked_cents", "invoice_id", "billable", "invoice_line_id")
 

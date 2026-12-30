@@ -76,6 +76,34 @@ class FilesTest : Bench() {
         assertEquals(422, assertFailsWith<ServerException> { a.api(shop.session).upload("/companies/${shop.company}/files/${broken.id}", picture) }.status)
     }
 
+    /** The server guesses the same as the app does from the same text. */
+    @Test
+    fun aCheckInTheFolderIsMoneyIn() {
+        val shop = Shop()
+        val a = shop.owner
+        val maria = Tables.party.new(shop.company) { name = "Garcia Family" }
+        a.store.save(maria, a.store.get(Tables.company, shop.company)!!.apply { name = "Olive's Carpentry" })
+        val inv = a.documents.new(shop.company, DocType.INVOICE) { partyId = maria.id; status = "sent" }
+        a.documents.save(inv, listOf(Tables.line.new(shop.company) { description = "Shelves"; unitPrice = 12_500_000; recalculate() }))
+        a.sync(shop.company)
+        val text = listOf("MARIA GARCIA 1187", "12/14/2026", "PAY TO THE ORDER OF Olives Carpentry $ 1,250.00", "One thousand two hundred fifty and 00/100 DOLLARS", "021000021 000123456789 1187")
+        val pdf = File(File(shop.server.first.inboxFolder(), "Olives Carpentry").apply { mkdirs() }, "check.pdf")
+        org.apache.pdfbox.pdmodel.PDDocument().use { d ->
+            val page = org.apache.pdfbox.pdmodel.PDPage().also(d::addPage)
+            org.apache.pdfbox.pdmodel.PDPageContentStream(d, page).use { s ->
+                s.beginText(); s.setFont(org.apache.pdfbox.pdmodel.font.PDType1Font(org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA), 12f); s.newLineAtOffset(50f, 700f); s.setLeading(16f)
+                text.forEach { s.showText(it); s.newLine() }; s.endText()
+            }
+            d.save(pdf)
+        }
+        repeat(3) { shop.server.first.inbox.scan() }
+        a.sync(shop.company)
+        val r = a.store.list(Tables.receipt).single()
+        assertEquals(listOf("check", "income", maria.id, inv.id, "1187", 125_000L), listOf(r.kind, r.direction, r.partyId, r.documentId, r.checkNumber, r.totalCents))
+        a.books.approve(r); a.sync(shop.company)
+        assertEquals("paid", shop.ownerPhone().store.get(Tables.document, inv.id)!!.status)
+    }
+
     @Test
     fun receiptsInTheFolderWaitForApproval() {
         val shop = Shop()
@@ -95,7 +123,7 @@ class FilesTest : Bench() {
         repeat(2) { shop.server.first.inbox.scan() }
         shop.owner.sync(shop.company)
         val r = shop.owner.store.list(Tables.receipt).single()
-        assertEquals(listOf("COUNTY LUMBER", "2026-03-04", 1584L, 90L, "review"), listOf(r.vendorName, r.date, r.totalCents, r.taxCents, r.status))
+        assertEquals(listOf("County Lumber", "2026-03-04", 1584L, 90L, "review"), listOf(r.vendorName, r.date, r.totalCents, r.taxCents, r.status))
         assertTrue(pdf.exists())
         assertNotNull(runBlocking { shop.owner.sync.open(shop.company, shop.owner.store.list(Tables.attachment).single().id) })
     }

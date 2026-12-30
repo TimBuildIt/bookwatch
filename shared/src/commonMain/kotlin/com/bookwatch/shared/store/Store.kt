@@ -4,7 +4,9 @@ import app.cash.sqldelight.TransacterImpl
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import com.bookwatch.shared.domain.BookException
+import com.bookwatch.shared.access.Area
 import com.bookwatch.shared.domain.ClosedYears
+import com.bookwatch.shared.domain.People
 import com.bookwatch.shared.schema.ColType
 import com.bookwatch.shared.schema.Entity
 import com.bookwatch.shared.schema.TableDef
@@ -171,7 +173,17 @@ class Store(private val driver: SqlDriver, private val now: () -> Long = { Clock
                 }
             }
             touch(t.name)
+            if (old == null || old.values["party_id"] != e.values["party_id"] || old.deletedAt != e.deletedAt) knowParty(e)
         }
+    }
+
+    /** A sale makes someone a customer and a purchase a supplier. Without permission to change contacts the server does it. */
+    private fun knowParty(e: Entity) {
+        val role = People.role(e.table.name, e.values) { get(Tables.document, it)?.values } ?: return
+        if (link(e.companyId)?.accessRules()?.edit(Area.Contacts) != true) return
+        val party = get(Tables.party, e.values["party_id"] as String)?.takeIf { it.deletedAt == null && it.values[role] != 1L } ?: return
+        party.values[role] = 1L
+        save(party)
     }
 
     /** Refuses changes to years that are closed. The server checks the same. */

@@ -1,4 +1,4 @@
-import { $, S, el, say, uuid, device, setToken, call, forget, desk, change, rows, names, company, can, decimal, money, amount, totals, hours, day, isoDay, clock, field, fields, dialog, editRow, table, monthChart, bars, files, preview } from './app.js';
+import { $, S, el, say, uuid, device, setToken, call, forget, desk, change, rows, names, company, can, decimal, money, amount, totals, hours, day, isoDay, clock, field, fields, dialog, editRow, table, preset, monthChart, bars, files, preview } from './app.js';
 
 const today = () => isoDay(new Date());
 const go = (h) => { if (location.hash === h) render(); else location.hash = h; };
@@ -20,7 +20,7 @@ const DOC = {
 };
 const SALES = ['quote', 'work_order', 'invoice'], BUYING = ['purchase_order', 'goods_receipt', 'bill'];
 const EVENTS = { fuel: 'Fuel', service: 'Service', repair: 'Repair', insurance: 'Insurance', registration: 'Registration', inspection: 'Inspection', tax: 'Property tax', warranty: 'Warranty', note: 'Note' };
-const AREAS = { time: 'Time', work: 'Work orders', sales: 'Quotes and invoices', money: 'Money', purchasing: 'Purchasing', inventory: 'Inventory', assets: 'Vehicles and assets', projects: 'Projects', contacts: 'Customers and suppliers', admin: 'Company and people' };
+const AREAS = { time: 'Time', work: 'Work orders', sales: 'Quotes and invoices', money: 'Money', purchasing: 'Purchasing', inventory: 'Inventory', assets: 'Vehicles and assets', projects: 'Projects', contacts: 'People: customers and suppliers', admin: 'Company and people' };
 const all = (l) => Object.keys(AREAS).filter((a) => a !== 'admin').map((a) => `${a}=${l}`).join(',');
 const ROLES = [['time=own', 'Employee: own time only'], ['time=own,work=edit,purchasing=own,inventory=view', 'Field worker: time, work orders, receipts'], [all('edit'), 'Office: everything except people'], [all('view'), 'Accountant: look only'], [all('edit') + ',admin=edit', 'Owner: everything']];
 
@@ -28,26 +28,42 @@ const ROLES = [['time=own', 'Employee: own time only'], ['time=own,work=edit,pur
 async function choices(companyId) {
   const get = async (t, where = () => true) => (await rows(t, null, true)).filter((r) => r.company_id === companyId && !r.archived && where(r)).sort((a, b) => (a.name || a.number || '').localeCompare(b.name || b.number || '', undefined, { numeric: true }));
   const c = {
-    customers: await get('party', (p) => p.is_customer), suppliers: await get('party', (p) => p.is_supplier), parties: await get('party'), projects: await get('project'),
+    parties: await get('party'), projects: await get('project'),
     orders: await get('document', (d) => d.type === 'work_order' && !['invoiced', 'cancelled', 'done'].includes(d.status)), accounts: await get('money_account'), categories: await get('category'),
     assets: await get('asset'), items: await get('item'), rates: await get('rate'), taxes: await get('tax_rate'), members: await get('member', (m) => m.active),
   };
   const old = Object.assign({}, ...await Promise.all(['party', 'project', 'document', 'money_account', 'category', 'asset', 'item'].map((t) => names(t))));
-  const pick = (k, label, key, more = {}) => ({ k, label, type: 'pick', options: () => c[key].map((r) => [r.id, r.type === 'work_order' ? `${r.number} ${r.title}` : r.name]), was: (id) => old[id] && (old[id].name || old[id].number), ...more });
-  const add = (t, title, list, key, extra) => can({ party: 'contacts', project: 'projects', category: 'money', item: 'inventory' }[t], 'edit', companyId) ? async () => { const r = await dialog('New ' + title, list, { company_id: companyId, ...extra }, { save: (x) => change('save', { table: t, row: x }) }); if (r) c[key].push(r); return r; } : undefined;
-  c.customer = (k = 'party_id', m) => pick(k, 'Customer', 'customers', { add: add('party', 'customer', PARTY, 'customers', { is_customer: 1 }), ...m });
-  c.supplier = (k = 'party_id', m) => pick(k, 'Supplier', 'suppliers', { add: add('party', 'supplier', PARTY, 'suppliers', { is_supplier: 1 }), ...m });
-  c.anyone = (k = 'party_id', m) => pick(k, 'From / to', 'parties', { add: add('party', 'contact', PARTY, 'parties', { is_supplier: 1 }), ...m });
+  const pick = (k, label, key, more = {}) => ({ k, label, type: 'pick', options: () => c[key].map((r) => [r.id, r.type === 'work_order' ? docName(r, old) : r.name]), was: (id) => old[id] && (old[id].name || docName(old[id], old)), ...more });
+  // Everyone can be picked for everything; those who already are a customer (or supplier) come first.
+  const whom = (flag, first) => () => [...c.parties.filter((p) => p[flag]).map((p) => [p.id, p.name, first]), ...c.parties.filter((p) => !p[flag]).map((p) => [p.id, p.name, 'Others'])];
+  const add = (t, title, list, key, extra) => can({ party: 'contacts', project: 'projects', category: 'money', item: 'inventory', asset: 'assets' }[t], 'edit', companyId) ? async () => { const r = await dialog('New ' + title, list, { company_id: companyId, ...(typeof extra === 'function' ? extra() : extra) }, { save: (x) => change('save', { table: t, row: x }) }); if (r) c[key].push(r); return r; } : undefined;
+  const person = add('party', 'person or business', PARTY, 'parties', {});
+  c.customer = (k = 'party_id', m) => pick(k, 'Customer', 'parties', { add: person, options: whom('is_customer', 'Customers'), ...m });
+  c.supplier = (k = 'party_id', m) => pick(k, 'Supplier', 'parties', { add: person, options: whom('is_supplier', 'Suppliers'), ...m });
+  c.anyone = (k = 'party_id', m) => pick(k, 'From / to', 'parties', { add: person, ...m });
   c.project = (m) => pick('project_id', 'Project', 'projects', { add: add('project', 'project', [{ k: 'name', label: 'Name', need: true }], 'projects', {}), ...m });
   c.order = (m) => pick('work_order_id', 'Work order', 'orders', m);
   c.account = (k = 'account_id', label = 'Account', m) => pick(k, label, 'accounts', m);
   c.category = (income, m) => ({ ...pick('category_id', 'Category', 'categories', { add: add('category', 'category', CATEGORY, 'categories', { income: income ? 1 : 0 }), ...m }), options: () => c.categories.filter((x) => income === undefined || !!x.income === !!income).map((x) => [x.id, x.name]) });
-  c.asset = (m) => pick('asset_id', 'Vehicle or asset', 'assets', m);
-  c.item = (m) => pick('item_id', 'Item', 'items', m);
+  // [owner] tells whose job it is: their vehicles come first, then ours; a new one becomes theirs.
+  const distance = (await unitsOf(companyId)).distance;
+  c.distance = distance;
+  c.asset = (m = {}, owner = () => null) => pick('asset_id', 'Vehicle or asset', 'assets', { add: add('asset', 'vehicle or asset', ASSET.map((f) => (f.k === 'party_id' ? c.customer('party_id', { label: 'Belongs to', none: 'Us' }) : f)), 'assets', () => ({ category: 'vehicle', meter_unit: distance, party_id: owner() })),
+    options: () => { const o = owner(), g = (a) => (!a.party_id ? 'Ours' : a.party_id === o || !o ? old[a.party_id]?.name || 'Customer' : 'Other customers'), rank = (a) => (a.party_id && a.party_id === o ? 0 : a.party_id ? (o ? 2 : 1) : 0.5); return [...c.assets].sort((a, b) => rank(a) - rank(b)).map((a) => [a.id, assetName(a), g(a)]); }, was: (id) => old[id]?.name, ...m });
+  c.item = (m) => pick('item_id', 'Item', 'items', { options: () => c.items.map((i) => [i.id, [i.name, i.size, i.part_number].filter(Boolean).join(' · ')]), ...m });
+  c.newItem = (row) => add('item', 'item', [{ k: 'name', label: 'Name', need: true, wide: true }, { k: 'part_number', label: 'Our part number' }, { k: 'size', label: 'Size' }, { k: 'unit', label: 'Unit (ea, ft, box …)' }, { k: 'category', label: 'Group' }, { k: 'cost_price', label: 'What it costs us', type: 'price' }, { k: 'markup_percent', label: 'Markup %', type: 'percent' }, { k: 'sell_price', label: 'Sell price (used without markup)', type: 'price' }], 'items', row);
   c.rate = (m) => pick('rate_id', 'Rate', 'rates', m);
   c.tax = (m) => pick('tax_rate_id', 'Sales tax', 'taxes', { none: 'No tax', ...m });
   return c;
 }
+const vehicleOf = (d, k) => k.assets.find((a) => a.id === d.asset_id);
+/** What a meter counts, for labels: the unit always comes from the record. */
+const READING = { mi: 'Miles', km: 'Kilometers', hr: 'Hours' };
+const assetName = (a) => [a.name, a.name.includes(a.plate) ? '' : a.plate].filter(Boolean).join(' · ');
+/** What a document is about, for whom, and its number last. */
+const docName = (d, parties = {}) => { const about = d.title || (d.description || '').split('\n').find((x) => x.trim())?.trim().slice(0, 60) || ''; return [about, parties[d.party_id]?.name, about ? '' : day(d.date), d.number].filter(Boolean).join(' · '); };
+/** The same in a list, with the number small behind it. */
+const docCell = (d) => el('span', {}, d.title || (d.description || '').split('\n')[0] || '', el('span.small.dim', { textContent: (d.title || d.description ? '  ' : '') + d.number }));
 const PARTY = [
   { k: 'name', label: 'Name', need: true, wide: true }, { k: 'contact', label: 'Contact person' }, { k: 'phone', label: 'Phone', type: 'tel' }, { k: 'email', label: 'Email', type: 'email' }, { k: 'website', label: 'Website' },
   { k: 'address', label: 'Address', type: 'area', wide: true }, { k: 'is_customer', label: 'Customer', type: 'bool' }, { k: 'is_supplier', label: 'Supplier', type: 'bool' }, { k: 'tax_exempt', label: 'Pays no sales tax', type: 'bool' }, { k: 'tax_rate_id', label: 'Sales tax', type: 'pick', none: 'The company’s usual', table: 'tax_rate' },
@@ -87,13 +103,13 @@ pages.home = async () => {
   const run = await desk('running');
   const parties = await names('party'), docs = await names('document');
   const quick = [];
-  if (can('time', 'own')) quick.push(run.entry ? btn('danger', 'Punch out', async () => { await change('punchOut'); render(); }) : btn('go', 'Punch in', punchIn));
+  if (can('time', 'own') && !run.entry) quick.push(btn('go', 'Punch in', () => punchIn()));
   if (can('sales', 'edit')) quick.push(btn('', 'New invoice', () => go('#/invoice')), btn('', 'New quote', () => newDoc('quote')));
   if (can('work', 'edit')) quick.push(btn('', 'New work order', () => newDoc('work_order')));
   if (can('money', 'edit')) quick.push(btn('warm', 'Add expense', () => editTxn(null, 'expense')));
   if (can('purchasing', 'own')) quick.push(btn('warm', 'Add receipt', () => go('#/receipts')));
   if (can('assets', 'edit')) quick.push(btn('warm', 'Add fuel', addFuel));
-  out.push(card('', run.entry ? el('p', {}, el('b', { textContent: 'Working since ' + clock(run.entry.start_at) }), ' ' + [parties[run.entry.party_id]?.name, docs[run.entry.work_order_id] && `${docs[run.entry.work_order_id].number} ${docs[run.entry.work_order_id].title}`, company(run.entry.company_id).name].filter(Boolean).join(' · ')) : null, el('div.tools', {}, quick)));
+  out.push(card('', run.entry ? el('p', {}, el('b', { textContent: 'Working since ' + clock(run.entry.start_at) }), ' ' + [docs[run.entry.work_order_id] ? docName(docs[run.entry.work_order_id], parties) : parties[run.entry.party_id]?.name, company(run.entry.company_id).name].filter(Boolean).join(' · ')) : null, el('div.tools', {}, quick)));
   if (can('time', 'own')) {
     const now = new Date(), week = new Date(now); week.setDate(now.getDate() - ((now.getDay() + 6) % 7));
     const until = new Date(now); until.setDate(now.getDate() + 1);
@@ -110,7 +126,7 @@ pages.home = async () => {
   if (can('money')) out.push(...await statistics());
   if (can('work')) {
     const open = (await rows('document', { type: 'work_order' })).filter((d) => !['invoiced', 'cancelled'].includes(d.status));
-    out.push(card('Open work orders', open.length ? el('table', {}, open.map((d) => el('tr.open', { onclick: () => go('#/doc/' + d.id) }, el('td', { textContent: d.number }), el('td', { textContent: d.title }), el('td', { textContent: parties[d.party_id]?.name || '' }), el('td.num', {}, tag(d.status, DOC.work_order.status[d.status]))))) : el('p.dim', { textContent: 'None. Start one with “New work order”.' })));
+    out.push(card('Open work orders', open.length ? el('table', {}, open.map((d) => el('tr.open', { onclick: () => go('#/doc/' + d.id) }, el('td', {}, docCell(d)), el('td', { textContent: parties[d.party_id]?.name || '' }), el('td.num', {}, tag(d.status, DOC.work_order.status[d.status]))))) : el('p.dim', { textContent: 'None. Start one with “New work order”.' })));
   }
   return out;
 };
@@ -142,51 +158,58 @@ let dayPicked = null;
 pages.time = async () => {
   const [from, to] = span(period), sheet = await desk('timesheet', { from: isoDay(from), to: isoDay(to) });
   const parties = await names('party'), docs = await names('document'), people = await names('member');
-  const seeMoney = can('sales'), picked = new Set(), out = [];
-  const bill = btn('go', 'Invoice', () => {
-    const list = sheet.entries.filter((e) => picked.has(e.row.id)), cs = new Set(list.map((e) => e.row.company_id));
+  const seeMoney = can('sales'), out = [];
+  const bill = { label: 'Invoice', cls: 'go', run: (some) => {
+    const list = some.filter((e) => !e.row.invoice_id && e.row.end_at), cs = new Set(list.map((e) => e.row.company_id));
+    if (!list.length) throw new Error('This time has been invoiced already.');
     if (cs.size > 1) throw new Error('Pick time of one company at a time.');
     const customers = new Set(list.map((e) => e.row.party_id));
     if (customers.size > 1) throw new Error('Pick time of one customer at a time.');
-    go(`#/invoice?company=${[...cs][0]}&party=${[...customers][0] || ''}&entries=${[...picked].join(',')}`);
-  }, { disabled: true });
+    go(`#/invoice?company=${[...cs][0]}&party=${[...customers][0] || ''}&entries=${list.map((e) => e.row.id).join(',')}`);
+  } };
   out.push(head('Time', can('time', 'own') ? btn('go', '+ Add time', () => editTime()) : null), stepper(period));
   const secs = (d) => d.unbilled + d.invoiced + d.paid;
   out.push(el('div.tiles', {}, tile(hours(sheet.days.reduce((s, d) => s + secs(d), 0)), 'Worked'), seeMoney ? [tile(money(sheet.days.reduce((s, d) => s + d.cents, 0)), 'Worth'), tile(hours(sheet.days.reduce((s, d) => s + d.unbilled, 0)), 'Not invoiced yet')] : null));
   const year = period.kind === 'year', KINDS = ['unbilled', 'invoiced', 'paid'];
-  if (dayPicked && (year || dayPicked < isoDay(from) || dayPicked >= isoDay(to))) dayPicked = null;
+  if (dayPicked && (dayPicked < isoDay(from) || dayPicked >= isoDay(to))) dayPicked = null;
   {
     // Under the hours: how much of them is not invoiced, invoiced and paid.
     const cell = (cls, name, t, label, onclick) => el('div' + cls, { role: 'button', tabIndex: 0, 'aria-label': `${label}: ${hours(secs(t))}`, onclick, onkeydown: (e) => { if (e.key === 'Enter') onclick(); } }, el('b', { textContent: name }), secs(t) ? hours(secs(t)) : '', el('span.split', {}, KINDS.filter((k) => t[k]).map((k) => el('i', { style: `flex-grow:${t[k]};background:var(--${k})` }))));
-    const none = { unbilled: 0, invoiced: 0, paid: 0 }, cells = [];
-    if (year) for (let m = 0; m < 12; m++) {
-      const a = new Date(from.getFullYear(), m, 1), key = isoDay(a).slice(0, 7), t = { ...none };
-      sheet.days.filter((d) => d.date.startsWith(key)).forEach((d) => KINDS.forEach((k) => { t[k] += d[k]; }));
-      cells.push(cell(today().startsWith(key) ? '.today' : '', a.toLocaleDateString(undefined, { month: 'short' }), t, a.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }), () => { period.kind = 'month'; period.at = a; render(); }));
-    } else {
-      const by = Object.fromEntries(sheet.days.map((d) => [d.date, d]));
-      cells.push(...['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n) => el('div.name', { textContent: n })));
-      for (let i = 0; i < (from.getDay() + 6) % 7; i++) cells.push(el('div.name'));
-      for (let d = new Date(from); d < to; d.setDate(d.getDate() + 1)) { const iso = isoDay(d); cells.push(cell((iso === today() ? '.today' : '') + (iso === dayPicked ? '.on' : ''), d.getDate(), by[iso] || none, day(iso), () => { dayPicked = dayPicked === iso ? null : iso; render(); })); }
-    }
-    out.push(card('', el('div.cal' + (year ? '.year' : ''), {}, cells), seeMoney ? el('div.legend', { style: 'margin-top:8px' }, [['--unbilled', 'Not invoiced'], ['--invoiced', 'Invoiced'], ['--paid', 'Paid']].map(([c, t]) => el('span', {}, el('i', { style: `background:var(${c})` }), t))) : null));
+    const none = { unbilled: 0, invoiced: 0, paid: 0 }, by = Object.fromEntries(sheet.days.map((d) => [d.date, d]));
+    /** Every day from [a] to before [b], under its weekday. */
+    const grid = (a, b, small) => {
+      const cells = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n) => el('div.name', { textContent: small ? n[0] : n, title: n }));
+      for (let i = 0; i < (a.getDay() + 6) % 7; i++) cells.push(el('div.name'));
+      for (let d = new Date(a); d < b; d.setDate(d.getDate() + 1)) {
+        const iso = isoDay(d), t = by[iso] || none, c = cell((iso === today() ? '.today' : '') + (iso === dayPicked ? '.on' : '') + (secs(t) ? '.worked' : ''), d.getDate(), t, day(iso), () => { dayPicked = dayPicked === iso ? null : iso; render(); });
+        if (small) { c.childNodes[1].remove(); if (secs(t)) c.title = `${day(iso)}: ${hours(secs(t))}`; }
+        cells.push(c);
+      }
+      return el('div.cal', {}, cells);
+    };
+    const y = from.getFullYear(), months = !year ? null : [...Array(12).keys()].map((m) => {
+      const a = new Date(y, m, 1), b = new Date(y, m + 1, 1), sum = sheet.days.filter((d) => d.date >= isoDay(a) && d.date < isoDay(b)).reduce((s, d) => s + secs(d), 0);
+      return el('div', {}, el('h3', {}, el('button', { type: 'button', title: 'Open this month', textContent: a.toLocaleDateString(undefined, { month: 'long' }), onclick: () => { period.kind = 'month'; period.at = a; render(); } }), el('span', { textContent: sum ? hours(sum) : '' })), grid(a, b, true));
+    });
+    out.push(card('', year ? el('div.year12', {}, months) : grid(from, to), seeMoney ? el('div.legend', { style: 'margin-top:8px' }, [['--unbilled', 'Not invoiced'], ['--invoiced', 'Invoiced'], ['--paid', 'Paid']].map(([c, t]) => el('span', {}, el('i', { style: `background:var(${c})` }), t))) : null));
   }
   const data = sheet.entries.filter((e) => !dayPicked || isoDay(new Date(e.row.start_at)) === dayPicked).map((e) => ({ ...e, ...{ company_id: e.row.company_id } }));
   const label = { unbilled: 'Not invoiced', invoiced: 'Invoiced', paid: 'Paid' };
+  if (dayPicked) out.push(el('div.tools', {}, el('b', { textContent: day(dayPicked), style: 'align-self:center' }), btn('plain', 'Show the whole ' + period.kind, () => { dayPicked = null; render(); })));
   out.push(table('time', data, [
-    seeMoney ? { name: '', get: () => '', show: (e) => (e.row.invoice_id || !e.row.end_at ? '' : el('input', { type: 'checkbox', 'aria-label': 'Select', onclick: (x) => x.stopPropagation(), onchange: (x) => { if (x.target.checked) picked.add(e.row.id); else picked.delete(e.row.id); bill.disabled = !picked.size; bill.textContent = picked.size ? `Invoice ${picked.size} selected` : 'Invoice'; } })) } : null,
     { name: 'Date', date: true, first: 'desc', get: (e) => isoDay(new Date(e.row.start_at)), show: (e) => day(isoDay(new Date(e.row.start_at))) },
     { name: 'Time', get: (e) => e.row.start_at, show: (e) => `${clock(e.row.start_at)} – ${e.row.end_at ? clock(e.row.end_at) : 'now'}` },
     { name: 'Customer', get: (e) => parties[e.row.party_id]?.name || e.row.mirror_company || '' },
-    { name: 'Work order', get: (e) => docs[e.row.work_order_id]?.number || '', text: (e) => { const d = docs[e.row.work_order_id]; return d ? `${d.number} ${d.title}` : ''; }, show: (e) => { const d = docs[e.row.work_order_id]; return d ? `${d.number} ${d.title}` : ''; } },
+    { name: 'Work order', get: (e) => { const d = docs[e.row.work_order_id]; return d ? docName(d) : ''; }, show: (e) => { const d = docs[e.row.work_order_id]; return d ? docCell(d) : ''; } },
     { name: 'Note', get: (e) => e.row.note },
     can('time') ? { name: 'Who', get: (e) => people[e.row.member_id]?.name || '' } : null,
     { name: 'Hours', num: true, get: (e) => e.seconds, show: (e) => hours(e.seconds) },
     seeMoney ? { name: 'Amount', num: true, get: (e) => e.cents || 0, show: (e) => (e.cents ? cash(e, e.cents) : '') } : null,
     seeMoney ? { name: 'Status', get: (e) => label[e.status] || e.status || '' } : null,
   ].filter(Boolean), {
-    open: (e) => editTime(e.row), tools: seeMoney && can('sales', 'edit') ? [bill] : [],
-    filters: [...companyFilter(), { name: 'Customer', get: (e) => e.row.party_id, label: (e) => parties[e.row.party_id]?.name || '?' }, { name: 'Who', get: (e) => e.row.member_id, label: (e) => people[e.row.member_id]?.name || '?' }],
+    open: (e) => editTime(e.row), actions: seeMoney && can('sales', 'edit') ? [bill] : [], remove: can('time', 'own') ? 'time_entry' : null,
+    filters: [...companyFilter(), { name: 'Customer', get: (e) => e.row.party_id, label: (e) => parties[e.row.party_id]?.name || '?' }, { name: 'Work order', get: (e) => e.row.work_order_id, label: (e) => (docs[e.row.work_order_id] ? docName(docs[e.row.work_order_id]) : '?') },
+      { name: 'Who', get: (e) => e.row.member_id, label: (e) => people[e.row.member_id]?.name || '?' }, ...(seeMoney ? [{ name: 'Status', get: (e) => e.status, label: (e) => label[e.status] || e.status, short: true }] : [])],
   }));
   return out;
 };
@@ -203,22 +226,33 @@ async function editTime(row) {
     { k: 'mileage_tenths', label: `${UNIT[r.mileage_unit] || UNIT.mi} driven`, type: 'tenths' }, can('sales', 'view', c) ? { k: 'billable', label: 'To be billed', type: 'bool' } : null, { k: 'note', label: 'What was done', type: 'area', wide: true },
   ], r, {
     save: (x) => { const o = k.orders.find((d) => d.id === x.work_order_id); if (o) { x.party_id = o.party_id; x.project_id = x.project_id || o.project_id; } return change('save', { table: 'time_entry', row: x }); },
-    remove: row ? () => change('delete', { table: 'time_entry', id: row.id }) : null,
+    remove: row ? () => change('delete', { table: 'time_entry', id: row.id }) : null, extra: () => (row && !row.end_at ? [runningNow(row)] : []),
   });
   if (ok) render();
+}
+/** What the timer has done so far, in the details of the running time. */
+function runningNow(row) {
+  const box = el('p');
+  desk('running').then(({ entry, pauses }) => {
+    if (entry?.id !== row.id) return;
+    const off = pauses.reduce((s, p) => s + ((p.end_at || Date.now()) - p.start_at), 0) / 1000;
+    box.append(el('b', { textContent: `Worked ${hours(Math.max(0, (Date.now() - entry.start_at) / 1000 - off))}` }), pauses.length ? ` · on a break for ${hours(off)}: ` + pauses.map((p) => `${clock(p.start_at)} – ${p.end_at ? clock(p.end_at) : 'now'}`).join(', ') : '');
+  }).catch(() => {});
+  return box;
 }
 
 // ---- Quotes, work orders, invoices, and the same for purchasing
 async function docList(type, group, base) {
-  const parties = await names('party'), projects = await names('project'), data = await rows('document', { type }), t = DOC[type], buying = group === BUYING;
+  const parties = await names('party'), projects = await names('project'), cars = await names('asset'), data = await rows('document', { type }), t = DOC[type], buying = group === BUYING;
   const prices = can('sales') || can('purchasing');
-  const list = [...group.filter((g) => can(DOC[g].area)).map((g) => [`#/${base}/${g}`, DOC[g].many]), buying && can('contacts') ? ['#/suppliers', 'Suppliers'] : null];
+  const list = [...group.filter((g) => can(DOC[g].area)).map((g) => [`#/${base}/${g}`, DOC[g].many])];
   return [head(buying ? 'Purchasing' : 'Quotes, work orders and invoices', can(t.area, 'edit') ? btn('go', '+ ' + t.one, () => (type === 'invoice' ? go('#/invoice') : newDoc(type))) : null), tabs(list, `#/${base}/${type}`),
     table(type, data, [
-      { name: 'Number', get: (d) => d.number }, { name: 'Date', date: true, first: 'desc', get: (d) => d.date, show: (d) => day(d.date) }, { name: buying ? 'Supplier' : 'Customer', get: (d) => parties[d.party_id]?.name || '' }, { name: 'Title', get: (d) => d.title || d.their_number },
+      { name: 'Title', get: (d) => d.title || d.their_number || d.description }, { name: buying ? 'Supplier' : 'Customer', get: (d) => parties[d.party_id]?.name || '' }, { name: 'Date', date: true, first: 'desc', get: (d) => d.date, show: (d) => day(d.date) }, { name: 'Number', get: (d) => d.number, show: (d) => el('span.dim', { textContent: d.number }) },
+      data.some((d) => d.asset_id) ? { name: 'Vehicle', get: (d) => cars[d.asset_id]?.name || '' } : null, data.some((d) => d.po_number) ? { name: 'PO number', get: (d) => d.po_number || '' } : null,
       type === 'invoice' || type === 'bill' ? { name: 'Due', get: (d) => d.due_on || '', show: (d) => el('span' + (d.due_on < today() && !['paid', 'cancelled'].includes(d.status) ? '.bad' : ''), { textContent: day(d.due_on) }) } : null,
       { name: 'Status', get: (d) => t.status[d.status] || d.status, show: (d) => tag(d.status, t.status[d.status]) }, prices ? { name: 'Total', num: true, get: (d) => d.total_cents, show: (d) => cash(d, d.total_cents) } : null,
-    ].filter(Boolean), { open: (d) => go('#/doc/' + d.id), total: prices ? (l) => money(l.reduce((s, d) => s + d.total_cents, 0)) : undefined, filters: [...companyFilter(), { name: 'Status', get: (d) => d.status, label: (d) => t.status[d.status] || d.status }, { name: buying ? 'Supplier' : 'Customer', get: (d) => d.party_id, label: (d) => parties[d.party_id]?.name || '?' }, { name: 'Project', get: (d) => d.project_id, label: (d) => projects[d.project_id]?.name || '?' }] })];
+    ].filter(Boolean), { open: (d) => go('#/doc/' + d.id), total: prices ? (l) => money(l.reduce((s, d) => s + d.total_cents, 0)) : undefined, remove: can(t.area, 'edit') ? 'document' : null, filters: [...companyFilter(), { name: 'Status', get: (d) => d.status, label: (d) => t.status[d.status] || d.status, short: true }, { name: buying ? 'Supplier' : 'Customer', get: (d) => d.party_id, label: (d) => parties[d.party_id]?.name || '?' }, { name: 'Project', get: (d) => d.project_id, label: (d) => projects[d.project_id]?.name || '?' }, { name: 'Vehicle', get: (d) => d.asset_id, label: (d) => cars[d.asset_id]?.name || '?' }] })];
 }
 pages.work = (type) => docList(DOC[type] ? type : ['work_order', 'invoice', 'quote'].find((t) => can(DOC[t].area)) || 'work_order', SALES, 'work');
 pages.buy = (type) => docList(DOC[type] ? type : 'purchase_order', BUYING, 'buy');
@@ -238,14 +272,31 @@ async function lineTable(d, lines, k, onchange, edit, timeLines = {}) {
   // What the picked tax applies to decides whether a new line is taxed.
   const rule = (kind) => { const t = k.taxes.find((x) => x.id === d.tax_rate_id); return t && (kind === 'labor' ? t.tax_labor : t.tax_materials) ? 1 : 0; };
   const add = (l) => { lines.push({ id: uuid(), company_id: d.company_id, kind: 'other', qty: 1000, unit: '', unit_price: 0, unit_cost: 0, markup_percent: 0, taxable: rule(l.kind), description: '', ...l }); draw(); };
+  // Part number, purchase order, vehicle and its meter, under each line that has them or under all when asked for.
+  const DETAILS = ['part_number', 'po_number', 'asset_id', 'meter'];
+  let details = localStorage.getItem('lineDetails') === '1';
+  const sub = (l) => {
+    if (!details && !DETAILS.some((x) => l[x])) return null;
+    const cells = 7 + (dated ? 1 : 0), box = el('div.subs');
+    const fill = () => {
+      const a = vehicleOf(l, k), unit = l.meter ? l.meter_unit : a ? a.meter_unit : '';
+      box.replaceChildren(...(edit ? [field({ k: 'part_number', label: 'Part number' }, l), field({ k: 'po_number', label: 'PO number' }, l),
+        field(k.asset({ label: 'Vehicle or asset', none: vehicleOf(d, k) ? `Same: ${vehicleOf(d, k).name}` : '—' }, () => d.party_id), l, () => { const x = vehicleOf(l, k); l.meter_unit = x?.meter_unit || k.distance; l.meter = null; fill(); }),
+        READING[unit] ? field({ k: 'meter', label: `${READING[unit]} on it`, type: 'tenths', empty: null }, l) : null].filter(Boolean)
+        : [el('span.small.dim', { textContent: lineAbout(l, a) })]));
+    };
+    fill();
+    return el('tr.sub', {}, el('td', { colSpan: cells }, box));
+  };
   const draw = () => {
-    body.replaceChildren(...lines.map((l, i) => {
+    body.replaceChildren(...lines.flatMap((l, i) => {
+      const under = sub(l);
       const total = el('td.num', { textContent: prices ? cash(d, amount(l)) : '' });
       const cell = (f) => (edit && !(timeLines[l.id] && f.k === 'qty') ? el('td.edit', {}, field({ ...f, bare: true }, l, () => { total.textContent = cash(d, amount(l)); sums(); })) : el(f.type ? 'td.num' : 'td', { textContent: f.type ? decimal(l[f.k] || 0, { qty: 3, price: 4, percent: 3 }[f.type]) : l[f.k] }));
-      return el('tr', {}, dated ? el('td.small.dim', { textContent: day(l.date) }) : null, cell({ k: 'description', label: 'Description' }), cell({ k: 'qty', label: 'Quantity', type: 'qty' }), cell({ k: 'unit', label: 'Unit' }),
+      return [el(under ? 'tr.has-sub' : 'tr', {}, dated ? el('td.small.dim', { textContent: day(l.date) }) : null, cell({ k: 'description', label: 'Description' }), cell({ k: 'qty', label: 'Quantity', type: 'qty' }), cell({ k: 'unit', label: 'Unit' }),
         prices ? [cell({ k: 'unit_price', label: 'Price each', type: 'price' }), buying ? null : cell({ k: 'markup_percent', label: 'Markup %', type: 'percent' }), el('td', {}, el('input', { type: 'checkbox', checked: !!l.taxable, disabled: !edit, 'aria-label': 'Taxed', onchange: (e) => { l.taxable = e.target.checked ? 1 : 0; sums(); } })), total] : null,
-        edit ? el('td', {}, el('button.plain', { type: 'button', textContent: '✕', title: 'Remove line', onclick: () => { lines.splice(i, 1); draw(); } })) : null);
-    }));
+        edit ? el('td', {}, el('button.plain', { type: 'button', textContent: '✕', title: 'Remove line', onclick: () => { lines.splice(i, 1); draw(); } })) : null), under];
+    }).filter(Boolean));
     if (!lines.length) body.append(el('tr', {}, el('td.dim', { colSpan: 10, textContent: 'No lines yet.' })));
     sums();
   };
@@ -253,14 +304,24 @@ async function lineTable(d, lines, k, onchange, edit, timeLines = {}) {
   const item = el('select', { 'aria-label': 'Add an item', style: 'width:auto', onchange: () => {
     const i = k.items.find((x) => x.id === item.value); item.value = ''; if (!i) return;
     const sell = i.markup_percent ? i.cost_price : i.sell_price;
-    add({ kind: 'item', item_id: i.id, description: [i.name, i.size].filter(Boolean).join(', '), unit: i.unit, unit_price: buying ? i.cost_price : sell, markup_percent: buying ? 0 : i.markup_percent, unit_cost: i.cost_price, taxable: i.taxable ? rule('item') : 0 });
+    add({ kind: 'item', item_id: i.id, description: [i.name, i.size].filter(Boolean).join(', '), unit: i.unit, unit_price: buying ? i.cost_price : sell, markup_percent: buying ? 0 : i.markup_percent, unit_cost: i.cost_price, part_number: i.part_number, taxable: i.taxable ? rule('item') : 0 });
   } }, el('option', { value: '', textContent: '+ Item from inventory' }), k.items.map((i) => el('option', { value: i.id, textContent: [i.name, i.size, i.part_number].filter(Boolean).join(' · ') })));
-  return { box: card('Lines', el('div.scroll', {}, el('table', {}, el('thead', {}, el('tr', {}, [...(dated ? ['Date'] : []), 'Description', 'Quantity', 'Unit', ...(prices ? ['Price each', ...(buying ? [] : ['Markup %']), 'Taxed', 'Amount'] : []), ...(edit ? [''] : [])].map((h) => el('th', { textContent: h })))), body)), edit ? el('div.tools', { style: 'margin-top:10px' }, btn('', '+ Line', () => add({})), buying ? null : btn('', '+ Labor', () => add({ kind: 'labor', description: 'Labor', unit: 'hr' })), k.items.length ? item : null) : null, foot), sums, draw };
+  return { box: card('Lines', el('div.scroll', {}, el('table', {}, el('thead', {}, el('tr', {}, [...(dated ? ['Date'] : []), 'Description', 'Quantity', 'Unit', ...(prices ? ['Price each', ...(buying ? [] : ['Markup %']), 'Taxed', 'Amount'] : []), ...(edit ? [''] : [])].map((h) => el('th', { textContent: h })))), body)), edit ? el('div.tools', { style: 'margin-top:10px' }, btn('', '+ Line', () => add({})), buying ? null : btn('', '+ Labor', () => add({ kind: 'labor', description: 'Labor', unit: 'hr' })), k.items.length ? item : null, btn('plain', details ? 'Hide PO, vehicle and part number' : 'PO, vehicle and part number per line', (e) => { details = !details; localStorage.setItem('lineDetails', details ? '1' : ''); e.currentTarget.textContent = details ? 'Hide PO, vehicle and part number' : 'PO, vehicle and part number per line'; draw(); })) : null, foot), sums, draw };
+}
+/** The small print of a line: its part number, purchase order, vehicle and meter. */
+const lineAbout = (l, a) => [l.part_number && `Part ${l.part_number}`, l.po_number && `PO ${l.po_number}`, a && a.name, l.meter ? `${decimal(l.meter, 1)} ${l.meter_unit}` : ''].filter(Boolean).join(' · ');
+/** Another vehicle was picked for the whole document: its owner is the customer, and its meter decides what is counted. */
+async function vehiclePicked(d, lines, k) {
+  const a = vehicleOf(d, k);
+  d.meter = null; d.meter_unit = a?.meter_unit || k.distance;
+  if (a?.party_id && !d.party_id && !BUYING.includes(d.type)) { d.party_id = a.party_id; await follow(d, lines, 'party_id'); }
 }
 const docFields = (d, k) => {
+  const a = vehicleOf(d, k), unit = d.meter ? d.meter_unit : a ? a.meter_unit : '';
   const buying = BUYING.includes(d.type), s = Object.entries(DOC[d.type].status).filter(([v]) => !(d.type === 'invoice' || d.type === 'bill') || !['partial', 'paid'].includes(v) || v === d.status);
   return [
-    { k: 'number', label: 'Number', need: true }, buying ? k.supplier() : k.customer(), { k: 'title', label: 'Title' }, { k: 'status', label: 'Status', type: 'select', options: () => s }, { k: 'date', label: 'Date', type: 'date' },
+    { k: 'title', label: 'Title (empty: from the lines)' }, buying ? k.supplier() : k.customer(), k.asset({ label: 'Vehicle or asset' }, () => (buying ? null : d.party_id)), READING[unit] ? { k: 'meter', label: `${READING[unit]} on it`, type: 'tenths', empty: null } : null,
+    { k: 'number', label: 'Number', need: true }, d.type === 'purchase_order' ? null : { k: 'po_number', label: buying ? 'PO number' : 'Customer’s PO number' }, { k: 'status', label: 'Status', type: 'select', options: () => s }, { k: 'date', label: 'Date', type: 'date' },
     d.type === 'invoice' || d.type === 'bill' ? { k: 'due_on', label: 'Due', type: 'date' } : null, d.type === 'work_order' ? { k: 'scheduled_on', label: 'Planned for', type: 'date' } : null,
     d.type === 'work_order' ? { k: 'assigned_to', label: 'Assigned to', type: 'pick', options: () => k.members.map((m) => [m.id, m.name]) } : null, k.project(), d.type === 'work_order' && can('sales', 'view', d.company_id) ? k.rate({ label: 'Hourly rate', none: 'The customer’s usual' }) : null,
     buying ? { k: 'their_number', label: 'Their number' } : { k: 'site_address', label: 'Where the work is' }, (buying ? can('purchasing') : can('sales')) ? k.tax() : null, (buying ? can('purchasing') : can('sales')) ? { k: 'discount_cents', label: 'Discount', type: 'money' } : null,
@@ -283,7 +344,7 @@ pages.doc = async (id) => {
   const k = await choices(c), edit = can(t.area, 'edit', c), parties = await names('party'), people = await names('member');
   const save = async () => { const r = await change('saveDocument', { document: d, lines }); unsaved = false; draft = null; say('Saved.', true); go('#/doc/' + r.id); };
   const lt = await lineTable(d, lines, k, () => {}, edit);
-  const form = el('div'), fill = () => form.replaceChildren(fields(docFields(d, k), d, async (key) => { unsaved = true; try { if (await follow(d, lines, key)) { fill(); lt.draw(); } else lt.sums(); } catch (e) { say(e.message); } }));
+  const form = el('div'), fill = () => form.replaceChildren(fields(docFields(d, k), d, async (key) => { unsaved = true; try { if (key === 'asset_id') { await vehiclePicked(d, lines, k); fill(); lt.draw(); } else if (await follow(d, lines, key)) { fill(); lt.draw(); } else lt.sums(); } catch (e) { say(e.message); } }));
   fill();
   if (!edit) form.querySelectorAll('input,select,textarea,button').forEach((x) => { x.disabled = true; });
   const convert = (type) => async () => {
@@ -321,6 +382,7 @@ async function payment(d, k) {
 }
 
 async function print(d, lines, party) {
+  const cars = await names('asset'), car = cars[d.asset_id];
   const own = (await names('company'))[d.company_id] || {}, t = totals(lines, d.tax_percent, d.discount_cents), priced = lines.some((l) => l.unit_price) && d.type !== 'work_order' || d.type === 'invoice';
   let paid = 0;
   if (d.type === 'invoice') paid = (await desk('document', { id: d.id })).paid;
@@ -330,8 +392,9 @@ async function print(d, lines, party) {
   const paper = el('div.paper', {},
     el('header', {}, el('div', {}, logo ? preview(logo) : null, el('b', { textContent: own.name }), el('pre', { textContent: [own.address, own.phone, own.email].filter(Boolean).join('\n') })), el('div', { style: 'text-align:right' }, el('h1', { textContent: DOC[d.type].one }), el('div', { textContent: d.number }), el('div', { textContent: day(d.date) }), d.due_on ? el('div', { textContent: 'Due ' + day(d.due_on) }) : null)),
     el('div', { style: 'display:flex;gap:60px;margin-bottom:20px' }, el('div', {}, el('b', { textContent: party?.name || '' }), el('pre', { textContent: [party?.contact, party?.address].filter(Boolean).join('\n') })), d.site_address ? el('div', {}, el('b', { textContent: 'Job' }), el('pre', { textContent: d.site_address })) : null),
+    d.po_number || car ? el('p', { textContent: [d.po_number && `PO ${d.po_number}`, car && [car.name, [car.year, car.make, car.model].filter(Boolean).join(' '), car.plate, car.serial && `VIN/serial ${car.serial}`].filter((x, i, l) => x && l.indexOf(x) === i).join(', '), d.meter ? `${decimal(d.meter, 1)} ${d.meter_unit}` : ''].filter(Boolean).join(' · ') }) : null,
     d.title ? el('h3', { textContent: d.title }) : null, d.description ? el('pre', { textContent: d.description }) : null,
-    el('table', {}, el('thead', {}, el('tr', {}, [...(dated ? ['Date'] : []), 'Description', 'Quantity', ...(priced ? ['Price', 'Amount'] : [])].map((h) => el(['Date', 'Description'].includes(h) ? 'th' : 'th.num', { textContent: h })))), el('tbody', {}, lines.map((l) => { const each = l.markup_percent ? Math.round(l.unit_price * (1 + l.markup_percent / 100000)) : l.unit_price; return el('tr', {}, dated ? el('td', { textContent: day(l.date) }) : null, el('td', { textContent: l.description }), el('td.num', { textContent: `${decimal(l.qty, 3)} ${l.unit}` }), priced ? [el('td.num', { textContent: (cur(d) || '$') + decimal(each, 4, 2) }), el('td.num', { textContent: cash(d, amount(l)) })] : null); }))),
+    el('table', {}, el('thead', {}, el('tr', {}, [...(dated ? ['Date'] : []), 'Description', 'Quantity', ...(priced ? ['Price', 'Amount'] : [])].map((h) => el(['Date', 'Description'].includes(h) ? 'th' : 'th.num', { textContent: h })))), el('tbody', {}, lines.map((l) => { const each = l.markup_percent ? Math.round(l.unit_price * (1 + l.markup_percent / 100000)) : l.unit_price; return el('tr', {}, dated ? el('td', { textContent: day(l.date) }) : null, el('td', {}, l.description, lineAbout(l, cars[l.asset_id]) ? el('div.small.dim', { textContent: lineAbout(l, cars[l.asset_id]) }) : null), el('td.num', { textContent: `${decimal(l.qty, 3)} ${l.unit}` }), priced ? [el('td.num', { textContent: (cur(d) || '$') + decimal(each, 4, 2) }), el('td.num', { textContent: cash(d, amount(l)) })] : null); }))),
     priced ? el('div.totals', {}, el('table', {}, line('Subtotal', cash(d, t.subtotal)), t.discount ? line('Discount', '−' + cash(d, t.discount)) : null, d.tax_percent ? line(`Tax ${decimal(d.tax_percent, 3)}%`, cash(d, t.tax)) : null, line('Total', cash(d, t.total)), paid ? [line('Paid', '−' + cash(d, paid)), line('Balance due', cash(d, t.total - paid))] : null)) : null,
     d.terms ? el('pre', { style: 'margin-top:26px', textContent: d.terms }) : null);
   document.body.append(paper);
@@ -348,26 +411,29 @@ pages.invoice = async (_, q) => {
   const pick = { party_id: q.get('party') || null, orders: new Set(list('orders')), entries: new Set(list('entries')), style: 'PerDay', markup: (await names('company'))[c]?.default_markup_percent || 0 };
   const box = el('div'), choose = el('div'), close = { on: 1 };
   let data = null, d = null, lines = [];
+  const touched = new Set(['number', 'date', 'due_on', 'notes', 'terms', 'discount_cents']);
   const redraw = async () => {
     const loose = src.time.filter((e) => (e.party_id || null) === pick.party_id), orders = src.orders.filter((o) => (o.document.party_id || null) === pick.party_id);
     // Picked entries can belong to a work order when they were selected on the time page.
     const entries = pick.orders.size && !pick.entries.size ? null : [...pick.entries];
     choose.replaceChildren(...[
-      orders.length ? card('Work orders', orders.map(({ document: o, value }) => el('label', { style: 'display:block;padding:5px 0' }, el('input', { type: 'checkbox', checked: pick.orders.has(o.id), onchange: (e) => { if (e.target.checked) pick.orders.add(o.id); else pick.orders.delete(o.id); redraw(); } }), `${o.number} ${o.title} `, el('b', { textContent: money(value, company(c).currency) }), ' ', tag(o.status, DOC.work_order.status[o.status])))) : null,
+      orders.length ? card('Work orders', orders.map(({ document: o, value }) => el('label', { style: 'display:block;padding:5px 0' }, el('input', { type: 'checkbox', checked: pick.orders.has(o.id), onchange: (e) => { if (e.target.checked) pick.orders.add(o.id); else pick.orders.delete(o.id); redraw(); } }), docCell(o), ' ', el('b', { textContent: money(value, company(c).currency) }), ' ', tag(o.status, DOC.work_order.status[o.status])))) : null,
       loose.length ? card('Time without a work order', el('div', {}, btn('plain', pick.entries.size ? 'None' : 'All', () => { const on = !pick.entries.size; pick.entries = new Set(on ? loose.map((e) => e.id) : []); redraw(); })), loose.map((e) => el('label', { style: 'display:block;padding:5px 0' }, el('input', { type: 'checkbox', checked: pick.entries.has(e.id), onchange: (x) => { if (x.target.checked) pick.entries.add(e.id); else pick.entries.delete(e.id); redraw(); } }), `${day(isoDay(new Date(e.start_at)))}, ${clock(e.start_at)} – ${clock(e.end_at)} ${e.note}`))) : null,
     ].filter(Boolean));
     const kept = d;
     data = await desk('draftInvoice', { company: c, party_id: pick.party_id, orders: [...pick.orders], entries: entries && await withOrders(entries), style: pick.style, markup: pick.markup });
     d = { ...data.document }; lines = data.lines;
-    if (kept) for (const key of ['number', 'date', 'due_on', 'notes', 'terms', 'discount_cents']) d[key] = kept[key];
+    if (kept) for (const key of touched) d[key] = kept[key];
     unsaved = lines.length > 0;
     const lt = await lineTable(d, lines, k, () => {}, true, data.timeLines);
-    const f = docFields(d, k).filter((x) => x && !['party_id', 'status'].includes(x.k));
-    box.replaceChildren(lt.box, card('Invoice', fields(f, d, async (key) => { try { if (await follow(d, lines, key)) lt.draw(); else lt.sums(); } catch (e) { say(e.message); } }), pick.orders.size ? field({ k: 'on', label: 'Close work orders that have nothing left to invoice', type: 'bool' }, close) : null));
+    const form = el('div'), fillForm = () => form.replaceChildren(fields(docFields(d, k).filter((x) => x && !['party_id', 'status'].includes(x.k)), d, async (key) => { touched.add(key); if (key === 'asset_id') { touched.add('meter').add('meter_unit'); d.party_id = pick.party_id; } try { if (key === 'asset_id') { await vehiclePicked(d, lines, k); fillForm(); lt.draw(); if (d.party_id !== pick.party_id) { pick.party_id = d.party_id; drawOpt(); redraw(); } } else if (await follow(d, lines, key)) lt.draw(); else lt.sums(); } catch (e) { say(e.message); } }));
+    fillForm();
+    box.replaceChildren(lt.box, card('Invoice', form, pick.orders.size ? field({ k: 'on', label: 'Close work orders that have nothing left to invoice', type: 'bool' }, close) : null));
   };
   // Time of picked work orders comes along even when single entries were picked as well.
   const withOrders = async (ids) => (pick.orders.size ? [...new Set([...ids, ...(await rows('time_entry', null, true)).filter((e) => pick.orders.has(e.work_order_id) && !e.invoice_id && e.billable && e.end_at).map((e) => e.id)])] : ids);
-  const opt = fields([k.customer('party_id', { wide: false }), { k: 'style', label: 'Hours', type: 'select', options: () => [['PerDay', 'One line per day'], ['PerEntry', 'One line per entry'], ['Total', 'One line in total']] }, { k: 'markup', label: 'Markup on purchases, %', type: 'percent' }], pick, (key) => { if (key === 'party_id') { pick.orders.clear(); pick.entries.clear(); d = null; } redraw(); });
+  const optBox = el('div'), drawOpt = () => optBox.replaceChildren(fields([k.customer('party_id', { wide: false }), { k: 'style', label: 'Hours', type: 'select', options: () => [['PerDay', 'One line per day'], ['PerEntry', 'One line per entry'], ['Total', 'One line in total']] }, { k: 'markup', label: 'Markup on purchases, %', type: 'percent' }], pick, (key) => { if (key === 'party_id') { pick.orders.clear(); pick.entries.clear(); d = null; } redraw(); }));
+  drawOpt();
   await redraw();
   const save = async (status) => {
     if (!d.party_id && !pick.party_id) throw new Error('Pick a customer.');
@@ -376,7 +442,7 @@ pages.invoice = async (_, q) => {
     const r = await change('commitInvoice', { document: d, lines, timeLines: data.timeLines, orders: [...pick.orders], close: !!close.on });
     unsaved = false; say(`Invoice ${r.number} saved.`, true); go('#/doc/' + r.id);
   };
-  return [head('New invoice', btn('go', 'Save invoice', () => save('sent')), btn('plain', 'Save as draft', () => save('draft'))), card('', opt), choose, box];
+  return [head('New invoice', btn('go', 'Save invoice', () => save('sent')), btn('plain', 'Save as draft', () => save('draft'))), card('', optBox), choose, box];
 };
 
 // ---- Money
@@ -388,16 +454,16 @@ pages.money = async (tab = 'txns') => {
   if (tab === 'accounts') {
     const list = [{ k: 'name', label: 'Name', need: true }, { k: 'kind', label: 'Kind', type: 'select', options: () => [['bank', 'Bank account'], ['card', 'Credit card'], ['cash', 'Cash'], ['loan', 'Loan']] }, { k: 'last_four', label: 'Last 4 digits' }, { k: 'opening_cents', label: 'Balance at the start (minus if owed)', type: 'money' }, { k: 'opening_on', label: 'As of', type: 'date' }, { k: 'notes', label: 'Notes', type: 'area', wide: true }, { k: 'archived', label: 'Closed', type: 'bool' }];
     const add = async () => { const c = await forCompany('money'); if (c && await editRow('money_account', 'Account', list, { company_id: c, kind: 'bank' })) render(); };
-    return [...top, table('accounts', accounts, [{ name: 'Account', first: 'asc', get: (a) => a.name + (a.last_four ? ` ··${a.last_four}` : '') + (a.archived ? ' (closed)' : '') }, { name: 'Kind', get: (a) => ({ bank: 'Bank account', card: 'Credit card', cash: 'Cash', loan: 'Loan' }[a.kind] || a.kind) }, { name: 'Company', get: (a) => company(a.company_id).name }, { name: 'Balance', num: true, get: (a) => bal[a.id] || 0, show: (a) => cash(a, bal[a.id] || 0) }], { open: can('money', 'edit') ? async (a) => { if (await editRow('money_account', 'Account', list, a)) render(); } : null, filters: companyFilter(), total: (l) => money(l.reduce((s, a) => s + (bal[a.id] || 0), 0)), tools: can('money', 'edit') ? [btn('go', '+ Account', add)] : [] })];
+    return [...top, table('accounts', accounts, [{ name: 'Account', first: 'asc', get: (a) => a.name + (a.last_four ? ` ··${a.last_four}` : '') + (a.archived ? ' (closed)' : '') }, { name: 'Kind', get: (a) => ({ bank: 'Bank account', card: 'Credit card', cash: 'Cash', loan: 'Loan' }[a.kind] || a.kind) }, { name: 'Company', get: (a) => company(a.company_id).name }, { name: 'Balance', num: true, get: (a) => bal[a.id] || 0, show: (a) => cash(a, bal[a.id] || 0) }], { open: can('money', 'edit') ? async (a) => { if (await editRow('money_account', 'Account', list, a)) render(); } : null, remove: can('money', 'edit') ? 'money_account' : null, filters: [...companyFilter(), { name: 'Kind', get: (a) => a.kind, label: (a) => ({ bank: 'Bank account', card: 'Credit card', cash: 'Cash', loan: 'Loan' }[a.kind] || a.kind), short: true }, { name: 'Closed', get: (a) => (a.archived ? 'Closed' : 'In use'), short: true }], total: (l) => money(l.reduce((s, a) => s + (bal[a.id] || 0), 0)), tools: can('money', 'edit') ? [btn('go', '+ Account', add)] : [] })];
   }
   if (tab === 'categories') {
     const add = async () => { const c = await forCompany('money'); if (c && await editRow('category', 'Category', CATEGORY, { company_id: c, income: 0 })) render(); };
-    return [...top, table('categories', await rows('category'), [{ name: 'Category', first: 'asc', get: (x) => x.name + (x.archived ? ' (archived)' : '') }, { name: 'Kind', get: (x) => (x.income ? 'Income' : 'Spending') }, { name: 'Tax return line', get: (x) => x.tax_line }, { name: 'Company', get: (x) => company(x.company_id).name }], { open: can('money', 'edit') ? async (x) => { if (await editRow('category', 'Category', CATEGORY, x)) render(); } : null, filters: [...companyFilter(), { name: 'Kind', get: (x) => (x.income ? 'Income' : 'Spending') }], tools: can('money', 'edit') ? [btn('go', '+ Category', add)] : [] })];
+    return [...top, table('categories', await rows('category'), [{ name: 'Category', first: 'asc', get: (x) => x.name + (x.archived ? ' (archived)' : '') }, { name: 'Kind', get: (x) => (x.income ? 'Income' : 'Spending') }, { name: 'Tax return line', get: (x) => x.tax_line }, { name: 'Company', get: (x) => company(x.company_id).name }], { open: can('money', 'edit') ? async (x) => { if (await editRow('category', 'Category', CATEGORY, x)) render(); } : null, remove: can('money', 'edit') ? 'category' : null, filters: [...companyFilter(), { name: 'Kind', get: (x) => (x.income ? 'Income' : 'Spending'), short: true }, { name: 'Archived', get: (x) => (x.archived ? 'Archived' : 'In use'), short: true }], tools: can('money', 'edit') ? [btn('go', '+ Category', add)] : [] })];
   }
   return [...top, el('div.tiles', {}, live.map((a) => tile(cash(a, bal[a.id] || 0), a.name))), table('txns', await rows('txn'), [
     { name: 'Date', date: true, first: 'desc', get: (t) => t.date, show: (t) => day(t.date) }, { name: 'From / to', get: (t) => (t.type === 'transfer' ? `${byId[t.account_id]?.name || '?'} → ${byId[t.to_account_id]?.name || '?'}` : parties[t.party_id]?.name || '') }, { name: 'Memo', get: (t) => t.memo }, { name: 'Category', get: (t) => (t.type === 'transfer' ? 'Transfer' : cats[t.category_id]?.name || '') }, { name: 'Account', get: (t) => byId[t.account_id]?.name || '' },
     { name: 'Amount', num: true, get: signed, show: (t) => (t.type === 'transfer' ? cash(t, t.amount_cents) : (signed(t) > 0 ? '+' : '') + cash(t, signed(t))) },
-  ], { open: (t) => editTxn(t), total: (l) => money(l.filter((t) => t.type !== 'transfer').reduce((s, t) => s + signed(t), 0)), filters: [...companyFilter(), { name: 'Kind', get: (t) => ({ income: 'Income', expense: 'Expense', transfer: 'Transfer' }[t.type]) }, { name: 'Account', get: (t) => t.account_id, label: (t) => byId[t.account_id]?.name || '?' }, { name: 'Category', get: (t) => t.category_id, label: (t) => cats[t.category_id]?.name || '?' }] })];
+  ], { open: (t) => editTxn(t), remove: can('money', 'edit') ? 'txn' : null, total: (l) => money(l.filter((t) => t.type !== 'transfer').reduce((s, t) => s + signed(t), 0)), filters: [...companyFilter(), { name: 'Kind', get: (t) => ({ income: 'Income', expense: 'Expense', transfer: 'Transfer' }[t.type]), short: true }, { name: 'From / to', get: (t) => t.party_id, label: (t) => parties[t.party_id]?.name || '?' }, { name: 'Account', get: (t) => [t.account_id, t.to_account_id], label: (t, x) => byId[x]?.name || '?' }, { name: 'Category', get: (t) => t.category_id, label: (t) => cats[t.category_id]?.name || '?' }] })];
 };
 async function editTxn(row, type) {
   const c = row?.company_id || await forCompany('money'); if (!c) return;
@@ -406,30 +472,69 @@ async function editTxn(row, type) {
   if (!saved && !t.account_id) t.account_id = own?.money_account_id || (k.accounts.length === 1 ? k.accounts[0].id : null);
   const kind = t.type, pics = saved ? await files('txn', t, can('money', 'edit', c)) : null;
   const splitBox = el('div');
-  const drawSplits = () => splitBox.replaceChildren(...[splits.length ? el('h3', { textContent: 'Split' }) : null, ...splits.map((s, i) => el('div.grid', { style: 'margin-bottom:8px' }, field({ k: 'description', label: 'What' }, s), field(k.category(kind === 'income'), s), field({ k: 'amount_cents', label: 'Amount', type: 'money' }, s, () => sum()), field(k.item(), s), el('div', { style: 'align-self:end' }, btn('plain', 'Remove', () => { splits.splice(i, 1); drawSplits(); })))), splits.length ? el('p.dim', { id: 'splitsum' }) : null, btn('plain', splits.length ? '+ Split' : 'Split over categories', () => { const left = t.amount_cents - splits.reduce((s, x) => s + x.amount_cents, 0); splits.push({ id: uuid(), description: '', category_id: null, qty: 1000, amount_cents: left }); drawSplits(); })].filter(Boolean)) || sum();
+  const drawSplits = () => splitBox.replaceChildren(...[splits.length ? el('h3', { textContent: 'Split' }) : null, ...splits.map((s, i) => el('div.grid', { style: 'margin-bottom:8px' }, field({ k: 'description', label: 'What' }, s), field(k.category(kind === 'income'), s), field({ k: 'amount_cents', label: 'Amount', type: 'money' }, s, () => sum()), field(k.item(), s), field({ k: 'part_number', label: 'Part number' }, s), field({ k: 'po_number', label: 'PO number' }, s), field(k.asset({ add: undefined }), s), field(k.project({ add: undefined }), s), el('div', { style: 'align-self:end' }, btn('plain', 'Remove', () => { splits.splice(i, 1); drawSplits(); })))), splits.length ? el('p.dim', { id: 'splitsum' }) : null, btn('plain', splits.length ? '+ Split' : 'Split over categories', () => { const left = t.amount_cents - splits.reduce((s, x) => s + x.amount_cents, 0); splits.push({ id: uuid(), description: '', category_id: null, qty: 1000, amount_cents: left, part_number: '', po_number: '' }); drawSplits(); })].filter(Boolean)) || sum();
   const sum = () => { const p = $('#splitsum', splitBox); if (p) { const left = t.amount_cents - splits.reduce((s, x) => s + x.amount_cents, 0); p.textContent = left ? `${money(left)} left to split` : 'Adds up.'; } };
   if (kind !== 'transfer') drawSplits();
   const list = kind === 'transfer' ? [{ k: 'date', label: 'Date', type: 'date', need: true }, { k: 'amount_cents', label: 'Amount', type: 'money', need: true }, k.account('account_id', 'From', { need: true }), k.account('to_account_id', 'To', { need: true }), { k: 'memo', label: 'Memo', wide: true }] : [
     { k: 'date', label: 'Date', type: 'date', need: true }, { k: 'amount_cents', label: 'Amount', type: 'money', need: true }, k.anyone('party_id', { label: kind === 'income' ? 'From' : 'Paid to' }), k.category(kind === 'income'), k.account('account_id', kind === 'income' ? 'Into account' : 'Paid from'), { k: 'tax_cents', label: 'Sales tax in it', type: 'money' },
-    k.project(), kind === 'expense' ? k.order() : null, kind === 'expense' ? k.asset() : null, kind === 'expense' ? { k: 'billable', label: 'Charge on to the customer', type: 'bool' } : null, { k: 'method', label: 'How', type: 'pick', options: () => ['Check', 'Cash', 'Card', 'Bank transfer', 'Other'].map((x) => [x, x]) }, { k: 'check_number', label: 'Check number' }, { k: 'memo', label: 'Memo', wide: true }];
+    k.project(), kind === 'expense' ? k.order() : null, k.asset(), { k: 'po_number', label: 'PO number' }, { k: 'their_number', label: kind === 'income' ? 'Their number' : 'Number on their invoice' }, kind === 'expense' ? { k: 'billable', label: 'Charge on to the customer', type: 'bool' } : null, { k: 'method', label: 'How', type: 'pick', options: () => ['Check', 'Cash', 'Card', 'Bank transfer', 'Other'].map((x) => [x, x]) }, { k: 'check_number', label: 'Check number' }, { k: 'memo', label: 'Memo', wide: true }];
   const ok = await dialog({ income: 'Income', expense: 'Expense', transfer: 'Transfer' }[kind], list, t, { save: (x) => change('saveTxn', { txn: x, splits }), remove: saved ? () => change('delete', { table: 'txn', id: t.id }) : null, extra: (r, key) => { if (key === 'amount_cents') sum(); return [kind === 'transfer' ? null : splitBox, pics]; } });
   if (ok) render();
 }
 
-// ---- Receipts
+// ---- Receipts, invoices and checks to approve
+const PAPER = { receipt: 'Receipt', invoice: 'Invoice', check: 'Check' };
+const WAY = { income: 'Money in', expense: 'Money out' };
 pages.receipts = async (id) => {
   const list = (await rows('receipt')).filter((r) => r.status === 'review').sort((a, b) => a.created_at - b.created_at), out = [];
   if (id) {
     const r = { ...(list.find((x) => x.id === id) || (await rows('receipt', null, true)).find((x) => x.id === id)) }; if (!r.id) { go('#/receipts'); return []; }
-    const k = await choices(r.company_id), pics = await rows('attachment', { owner_id: id }, true), edit = can('purchasing', 'edit', r.company_id) && can('money', 'edit', r.company_id);
-    const items = JSON.parse(r.lines || '[]');
+    const c = r.company_id, k = await choices(c), pics = await rows('attachment', { owner_id: id }, true), edit = can('purchasing', 'edit', c) && can('money', 'edit', c), money_ = (v) => cash(r, v);
+    const parties = await names('party'), open = (await rows('document', null, true)).filter((d) => d.company_id === c && ['invoice', 'bill'].includes(d.type) && ['sent', 'partial', 'open'].includes(d.status));
     const next = () => { const o = list.filter((x) => x.id !== id); go(o.length ? '#/receipts/' + o[0].id : '#/receipts'); };
-    const store = () => { r.lines = JSON.stringify(items); };
-    const form = fields([k.supplier('party_id', { none: r.vendor_name ? `New: ${r.vendor_name}` : '—' }), { k: 'vendor_name', label: 'Name on the receipt' }, { k: 'date', label: 'Date', type: 'date' }, { k: 'total_cents', label: 'Total', type: 'money' }, { k: 'tax_cents', label: 'Sales tax in it', type: 'money' }, k.account('account_id', 'Paid from'), k.category(false), k.project(), k.order(), k.asset(), { k: 'memo', label: 'Memo', wide: true }], r);
-    const lineBox = el('table', {}, items.map((l) => el('tr', {}, el('td', { textContent: l.description }), el('td.num', { textContent: money(l.amountCents) }),
-      el('td.edit', {}, field({ ...k.item(), k: 'itemId', bare: true, none: 'Not stocked', add: undefined }, l, store)), el('td.edit', {}, field({ ...k.category(false), k: 'categoryId', bare: true, none: 'Same category', add: undefined }, l, store)))));
-    return [head(r.vendor_name || 'Receipt', edit ? [btn('go', 'Approve', async () => { await change('approve', { receipt: r }); say('Added to the books.', true); next(); }), btn('plain', 'Save for later', async () => { await change('save', { table: 'receipt', row: r }); say('Saved.', true); next(); })] : null, can('purchasing', 'own', r.company_id) ? btn('danger', 'Delete', async () => { if (confirm('Delete this receipt and its picture?')) { await change('delete', { table: 'receipt', id }); next(); } }) : null),
-      el('div.receipt', {}, el('div.card', {}, pics.length ? pics.map((a) => preview(a, true)) : el('p.dim', { textContent: 'No picture.' })), el('div', {}, card('Check what was read', form), items.length ? card('What was bought', el('p.small.dim', { textContent: 'Pick an item to add it to the stock and remember its price here.' }), el('div.scroll', {}, lineBox)) : null, el('details.card', {}, el('summary', { textContent: 'The text on it' }), el('pre.small', { style: 'white-space:pre-wrap', textContent: r.raw_text }))))];
+    const title = el('h1'), way = el('div.seg'), form = el('div'), what = el('div.card'), foot = el('p');
+    // What was left out of the stored text has its usual value.
+    const read = (x) => JSON.parse(x.lines || '[]').map((l) => ({ qty: 1000, partNumber: '', poNumber: '', ...l }));
+    let items = read(r), details = items.some((l) => l.poNumber || l.assetId || l.projectId);
+    const store = () => { r.lines = JSON.stringify(items); unsaved = true; sums(); };
+    const take = (x) => { Object.assign(r, x); items = read(r); unsaved = true; draw(); };
+    const sums = () => {
+      const listed = items.reduce((s, l) => s + l.amountCents, 0), rest = r.total_cents - listed, tax = rest === r.tax_cents;
+      foot.replaceChildren(...(items.length ? [`Listed ${money_(listed)}`, rest ? ` + ${tax ? 'sales tax' : 'everything else, with tax'} ${money_(rest)}` : '', ' = ', el('b', { textContent: `total ${money_(r.total_cents)}` })] : []));
+      foot.className = rest < 0 !== r.total_cents < 0 && rest ? 'bad' : '';
+    };
+    function draw() {
+      const income = r.direction === 'income';
+      title.textContent = `${PAPER[r.kind] || 'Receipt'}${r.vendor_name || parties[r.party_id] ? `: ${parties[r.party_id]?.name || r.vendor_name}` : ''}`;
+      way.replaceChildren(...['income', 'expense'].map((d) => el(`button.${d === 'income' ? 'in' : 'out'}${r.direction === d ? '.on' : ''}`, { type: 'button', textContent: `${d === 'income' ? '↓' : '↑'} ${WAY[d]}`, onclick: async () => { if (r.direction === d) return; try { take(await desk('turn', { receipt: r, direction: d })); } catch (e) { say(e.message); } } })));
+      const fits = () => open.filter((d) => d.type === (income ? 'invoice' : 'bill') && (!r.party_id || d.party_id === r.party_id || d.id === r.document_id));
+      const who = (income ? k.customer : k.supplier)('party_id', { label: income ? 'Who paid' : 'Who was paid', none: r.vendor_name ? `New: ${r.vendor_name}` : '—' });
+      form.replaceChildren(fields([who, r.party_id ? null : { k: 'vendor_name', label: 'Name on it' }, { k: 'date', label: 'Date', type: 'date' }, { k: 'total_cents', label: r.total_cents < 0 ? 'Total (minus: we got it back)' : 'Total', type: 'money' },
+        r.kind === 'check' ? { k: 'check_number', label: 'Check number' } : { k: 'tax_cents', label: 'Sales tax in it', type: 'money' }, k.account('account_id', income ? 'Into account' : 'Paid from'),
+        { k: 'document_id', label: income ? 'Pays our invoice' : 'Pays their invoice', type: 'pick', none: 'None', options: () => fits().map((d) => [d.id, `${docName(d, parties)} · ${money_(d.total_cents)}`]), was: (x) => { const d = open.find((o) => o.id === x); return d && docName(d, parties); } },
+        r.document_id ? null : k.category(income), { k: 'memo', label: 'Title', wide: true }, { k: 'po_number', label: 'PO number' }, { k: 'their_number', label: 'Their number' }, k.project(), income ? null : k.order(), k.asset()], r, (key) => { unsaved = true; if (['party_id', 'document_id', 'asset_id'].includes(key)) draw(); else sums(); }));
+      what.hidden = !!r.document_id; drawItems();
+    }
+    function drawItems() {
+      const extra = (l) => el('tr.sub', {}, el('td', { colSpan: 6 }, el('div.subs', {}, field({ k: 'poNumber', label: 'PO number' }, l, store), field({ ...k.asset({ none: vehicleOf(r, k) ? `Same: ${vehicleOf(r, k).name}` : '—' }), k: 'assetId', add: undefined }, l, store), field({ ...k.project({ none: '—' }), k: 'projectId', add: undefined }, l, store), field({ ...k.category(r.direction === 'income', { none: 'Same' }), k: 'categoryId', add: undefined }, l, store))));
+      what.replaceChildren(el('h2', { textContent: r.direction === 'income' ? 'What it was for' : 'What was bought' }), items.length ? el('p.small.dim', { textContent: 'An item picked here changes the stock' + (r.direction === 'income' ? '.' : ', and its price here is remembered.') }) : '',
+        items.length ? el('div.scroll', {}, el('table', {}, el('thead', {}, el('tr', {}, ['Description', 'Part number', 'Quantity', 'Each', 'Amount', 'Inventory item', ''].map((h) => el(['Each', 'Amount'].includes(h) ? 'th.num' : 'th', { textContent: h })))), el('tbody', {}, items.flatMap((l, i) => {
+          const each = el('td.num'), show = () => { each.textContent = l.qty ? money_(Math.round((l.amountCents * 1000) / l.qty)) : ''; }; show();
+          const cell = (f) => el('td.edit', {}, field({ ...f, bare: true }, l, () => { show(); store(); }));
+          return [el(details ? 'tr.has-sub' : 'tr', {}, cell({ k: 'description', label: 'Description' }), cell({ k: 'partNumber', label: 'Part number' }), cell({ k: 'qty', label: 'Quantity', type: 'qty' }), each, cell({ k: 'amountCents', label: 'Amount', type: 'money' }),
+            cell({ ...k.item({ none: 'Not stocked' }), k: 'itemId', add: k.newItem(() => ({ name: l.description, part_number: l.partNumber, unit: 'ea', taxable: 1, track_stock: 1, cost_price: l.qty ? Math.round((l.amountCents * 100000) / l.qty) : 0 })) }),
+            el('td', {}, el('button.plain', { type: 'button', textContent: '✕', title: 'Remove line', onclick: () => { items.splice(i, 1); store(); drawItems(); } }))), details ? extra(l) : null].filter(Boolean);
+        })))) : '',
+        foot, el('div.tools', { style: 'margin:10px 0 0' }, btn('', '+ Line', () => { items.push({ description: '', amountCents: Math.max(0, r.total_cents - r.tax_cents - items.reduce((s, l) => s + l.amountCents, 0)), qty: 1000, partNumber: '', poNumber: '' }); store(); drawItems(); }),
+          items.length ? btn('plain', details ? 'Hide PO and vehicle' : 'PO, vehicle and category per line', () => { details = !details; drawItems(); }) : null,
+          items.length ? btn('plain', 'Title from these', () => { r.memo = summary(items); unsaved = true; draw(); }) : null));
+      sums();
+    }
+    draw(); unsaved = false;
+    if (!edit) [way, form, what].forEach((b) => b.querySelectorAll('input,select,textarea,button').forEach((x) => { x.disabled = true; }));
+    return [el('div.head', {}, title, edit ? [btn('go', 'Approve', async () => { await change('approve', { receipt: r }); unsaved = false; say('Added to the books.', true); next(); }), btn('plain', 'Save for later', async () => { await change('save', { table: 'receipt', row: r }); unsaved = false; say('Saved.', true); next(); })] : null, can('purchasing', 'own', c) ? btn('danger', 'Delete', async () => { if (confirm('Delete this and its picture?')) { await change('delete', { table: 'receipt', id }); unsaved = false; next(); } }) : null),
+      el('div.receipt', {}, el('div.card', {}, pics.length ? pics.map((a) => preview(a, true)) : el('p.dim', { textContent: 'No picture.' })), el('div', {}, el('div.card', {}, el('h2', { textContent: 'Check what was read' }), r.direction ? null : el('p.bad', { textContent: `This check doesn't say clearly whether we got it or wrote it. Pick one:` }), way, form),
+        el('details.card', {}, el('summary', { textContent: 'The text on it' }), el('pre.small', { style: 'white-space:pre-wrap', textContent: r.raw_text }), edit && r.raw_text ? btn('plain', 'Read it again', async () => { if (confirm('Read it again? What you changed here is replaced.')) take(await desk('readAgain', { receipt: r })); }) : null))), what];
   }
   const parties = await names('party');
   const send = async (picked) => {
@@ -437,23 +542,62 @@ pages.receipts = async (id) => {
     for (const f of picked) { say(`Reading ${f.name}…`, true); try { await call('PUT', `/companies/${c}/inbox?name=${encodeURIComponent(f.name)}`, undefined, f); } catch (e) { say(`${f.name}: ${e.message}`); } }
     forget(); await desk('refresh'); render();
   };
-  out.push(head('Receipts to approve'));
-  if (can('purchasing', 'own')) out.push(el('div.card', {}, el('div', { id: 'drop', ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('over'); }, ondragleave: (e) => e.currentTarget.classList.remove('over'), ondrop: (e) => { e.preventDefault(); send(e.dataTransfer.files); } }, el('p', { textContent: 'Drop pictures or PDFs of receipts here, or pick them:' }), el('input', { type: 'file', multiple: true, accept: 'image/*,application/pdf', style: 'width:auto', 'aria-label': 'Pick receipts', onchange: (e) => send(e.target.files) })), el('p.small.dim', { style: 'margin-top:10px', textContent: 'Files put into the server’s inbox folder show up here by themselves.' })));
-  out.push(table('receipts', list, [{ name: 'From', get: (r) => parties[r.party_id]?.name || r.vendor_name || '?' }, { name: 'Date', date: true, first: 'desc', get: (r) => r.date || '', show: (r) => (r.date ? day(r.date) : 'No date read') }, { name: 'Source', get: (r) => r.source }, { name: 'Company', get: (r) => company(r.company_id).name }, { name: 'Total', num: true, get: (r) => r.total_cents, show: (r) => cash(r, r.total_cents) }], { open: (r) => go('#/receipts/' + r.id), filters: companyFilter() }));
+  out.push(head('Receipts and checks to approve'));
+  if (can('purchasing', 'own')) out.push(el('div.card', {}, el('div', { id: 'drop', ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('over'); }, ondragleave: (e) => e.currentTarget.classList.remove('over'), ondrop: (e) => { e.preventDefault(); send(e.dataTransfer.files); } }, el('p', { textContent: 'Drop pictures or PDFs of receipts, invoices or checks here, or pick them:' }), el('input', { type: 'file', multiple: true, accept: 'image/*,application/pdf', style: 'width:auto', 'aria-label': 'Pick receipts', onchange: (e) => send(e.target.files) })), el('p.small.dim', { style: 'margin-top:10px', textContent: 'Files put into the server’s inbox folder show up here by themselves.' })));
+  const who = (r) => parties[r.party_id]?.name || r.vendor_name || '?', about = (r) => r.memo || summary(JSON.parse(r.lines || '[]')), sign = (r) => (r.direction === 'income' ? 1 : -1) * r.total_cents;
+  out.push(table('receipts', list, [{ name: 'Title', get: about }, { name: 'From / to', get: who }, { name: 'Date', date: true, first: 'desc', get: (r) => r.date || '', show: (r) => (r.date ? day(r.date) : 'No date read') }, { name: 'Kind', get: (r) => PAPER[r.kind] || 'Receipt' }, { name: 'In or out', get: (r) => WAY[r.direction] || '', show: (r) => WAY[r.direction] || el('span.bad', { textContent: 'In or out?' }) }, { name: 'Total', num: true, get: sign, show: (r) => (r.direction ? (sign(r) > 0 ? '+' : '') + cash(r, sign(r)) : cash(r, r.total_cents)) }], {
+    open: (r) => go('#/receipts/' + r.id), remove: can('purchasing', 'own') ? 'receipt' : null, filters: [...companyFilter(), { name: 'From / to', get: who }, { name: 'Kind', get: (r) => r.kind || 'receipt', label: (r) => PAPER[r.kind] || 'Receipt', short: true }, { name: 'In or out', get: (r) => r.direction || '?', label: (r) => WAY[r.direction] || 'Not clear', short: true }, { name: 'Source', get: (r) => r.source, label: (r) => ({ phone: 'Phone', inbox: 'Inbox folder', web: 'Web page' }[r.source] || r.source), short: true }] }));
   return out;
 };
-
-// ---- Lists of things
-async function parties(kind) {
-  const flag = kind === 'customer' ? 'is_customer' : 'is_supplier', list = (await rows('party')).filter((p) => p[flag]), edit = can('contacts', 'edit');
-  const add = async () => { const c = await forCompany('contacts'); if (c && await editRow('party', kind, PARTY, { company_id: c, [flag]: 1 })) render(); };
-  return [head(kind === 'customer' ? 'Customers' : 'Suppliers', edit ? btn('go', `+ ${kind === 'customer' ? 'Customer' : 'Supplier'}`, add) : null),
-    table(kind, list, [{ name: 'Name', first: 'asc', get: (p) => p.name + (p.archived ? ' (archived)' : '') }, { name: 'Contact', get: (p) => p.contact }, { name: 'Phone', get: (p) => p.phone }, { name: 'Email', get: (p) => p.email }, { name: 'Address', get: (p) => p.address }], { open: async (p) => { const k = await choices(p.company_id); if (await editRow('party', kind, [...PARTY, kind === 'customer' && can('sales') ? k.rate({ label: 'Hourly rate', none: 'The company’s usual' }) : null, kind === 'supplier' && can('money') ? k.category(false, { label: 'Usual category' }) : null], p)) render(); }, filters: companyFilter() })];
+/** A short title from what was bought, like the one the server makes; only for older receipts and the button. */
+function summary(items) {
+  const names_ = items.filter((l) => l.amountCents >= 0 && l.description).sort((a, b) => b.amountCents - a.amountCents).map((l) => l.description.split(' ').slice(0, 5).join(' '));
+  return names_.length > 3 ? `${names_.slice(0, 2).join(', ')} and ${names_.length - 2} more` : names_.length > 1 ? `${names_.slice(0, -1).join(', ')} and ${names_.at(-1)}` : names_[0] || '';
 }
-pages.customers = () => parties('customer');
-pages.suppliers = () => parties('supplier');
+
+// ---- People: customers, suppliers, or both
+async function shareContacts(list) {
+  const f = await desk('vcard', { ids: list.map((p) => p.id) }), blob = new Blob([f.text], { type: 'text/vcard' });
+  // Phones and tablets offer their share menu; a computer saves the file.
+  const file = new File([blob], f.name, { type: 'text/vcard' });
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = el('a', { href: URL.createObjectURL(blob), download: f.name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+const KIND = { customer: 'Customer', supplier: 'Supplier', none: 'Neither yet' };
+const kindsOf = (p) => [p.is_customer && 'customer', p.is_supplier && 'supplier'].filter(Boolean);
+async function editPerson(p) {
+  const k = await choices(p.company_id);
+  return editRow('party', 'Person or business', [...PARTY, can('sales', 'view', p.company_id) ? k.rate({ label: 'Hourly rate', none: 'The company’s usual' }) : null, can('money', 'view', p.company_id) ? k.category(false, { label: 'Usual category when we buy there' }) : null], p);
+}
+pages.people = async () => {
+  const list = await rows('party'), edit = can('contacts', 'edit');
+  const add = async () => { const c = await forCompany('contacts'); if (!c) return; const r = await editPerson({ company_id: c }); if (r) go('#/contact/' + r.id); };
+  return [head('People', edit ? btn('go', '+ Person or business', add) : null),
+    table('people', list, [{ name: 'Name', first: 'asc', get: (p) => p.name + (p.archived ? ' (archived)' : '') }, { name: 'Kind', get: (p) => kindsOf(p).map((x) => KIND[x]).join(', '), show: (p) => el('span', {}, kindsOf(p).map((x) => el('span.tag', { textContent: KIND[x], style: 'margin-right:4px' }))) }, { name: 'Contact', get: (p) => p.contact }, { name: 'Phone', get: (p) => p.phone }, { name: 'Email', get: (p) => p.email }, { name: 'Address', get: (p) => p.address }], {
+      open: (p) => go('#/contact/' + p.id), actions: [{ label: 'Share as contact file', run: shareContacts }], remove: edit ? 'party' : null,
+      filters: [...companyFilter(), { name: 'Customer or supplier', get: (p) => { const x = kindsOf(p); return x.length ? x : ['none']; }, label: (p, x) => KIND[x], short: true }, { name: 'Archived', get: (p) => (p.archived ? 'Archived' : 'In use'), short: true }] })];
+};
+pages.customers = () => { views_('customer'); return pages.people(); };
+pages.suppliers = () => { views_('supplier'); return pages.people(); };
+const views_ = (kind) => preset('people', 'Customer or supplier', kind);
+pages.contact = async (id) => {
+  const p = (await names('party'))[id]; if (!p) { go('#/people'); return []; }
+  const c = p.company_id, edit = can('contacts', 'edit', c), mine = (t) => rows(t, { party_id: id }, true).catch(() => []);
+  const [docs, cars, projects, txns] = await Promise.all([mine('document'), mine('asset'), mine('project'), mine('txn')]);
+  const line = (h, ...cells) => el('tr.open', { onclick: () => go(h) }, cells.map((x) => (x instanceof Node ? el('td', {}, x) : el('td', { textContent: x }))));
+  const known = [[p.contact], [p.phone, 'tel:'], [p.email, 'mailto:'], [p.address]].filter(([t]) => t);
+  return [head(p.name, kindsOf(p).map((x) => tag('', KIND[x])), btn('', 'Share contact', () => shareContacts([p])), edit ? btn('', 'Edit', async () => { const r = await editPerson(p); if (r === true) go('#/people'); else if (r) render(); }) : null),
+    known.length || p.notes ? card('', known.map(([t, link]) => el('p', { style: 'white-space:pre-line' }, link ? el('a', { href: link + t, textContent: t }) : t)), p.notes ? el('p.dim', { style: 'white-space:pre-line', textContent: p.notes }) : null) : null,
+    can('assets', 'view', c) ? card('Vehicles and assets', cars.length ? el('table', {}, cars.map((a) => line('#/asset/' + a.id, el('b', { textContent: a.name }), [a.year, a.make, a.model].filter(Boolean).join(' '), a.plate))) : el('p.dim', { textContent: 'None yet.' }), can('assets', 'edit', c) ? btn('plain', '+ Vehicle or asset', () => newAsset({ company_id: c, party_id: id })) : null) : null,
+    docs.length ? table('contact-docs', docs, [{ name: 'Title', get: (d) => d.title || d.their_number }, { name: 'Kind', get: (d) => DOC[d.type].one }, { name: 'Date', date: true, first: 'desc', get: (d) => d.date, show: (d) => day(d.date) }, { name: 'Number', get: (d) => d.number }, { name: 'Status', get: (d) => DOC[d.type].status[d.status], show: (d) => tag(d.status, DOC[d.type].status[d.status]) }, { name: 'Total', num: true, get: (d) => d.total_cents, show: (d) => cash(d, d.total_cents) }], { title: 'Quotes, orders, invoices', open: (d) => go('#/doc/' + d.id), filters: [{ name: 'Kind', get: (d) => d.type, label: (d) => DOC[d.type].one, short: true }, { name: 'Status', get: (d) => DOC[d.type].status[d.status], short: true }] }) : null,
+    projects.length ? card('Projects', el('table', {}, projects.map((x) => line('#/project/' + x.id, x.name, x.status === 'closed' ? 'Finished' : 'Active')))) : null,
+    txns.length ? card('Money', el('table', {}, txns.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 50).map((t) => el('tr.open', { onclick: () => editTxn(t) }, el('td', { textContent: day(t.date) }), el('td', { textContent: t.memo }), el('td.num', { textContent: cash(t, signed(t)) }))))) : null,
+    await files('party', p, edit)];
+};
 
 pages.items = async () => {
+  const sold = {}, pts = await names('party');
+  (await rows('item_vendor').catch(() => [])).forEach((v) => { (sold[v.item_id] ||= []).push(v.party_id); });
   const items = await rows('item'), stock = await desk('stock'), edit = can('inventory', 'edit'), sell = (i) => (i.markup_percent ? Math.round(i.cost_price * (1 + i.markup_percent / 100000)) : i.sell_price);
   const list = [{ k: 'name', label: 'Name', need: true, wide: true }, { k: 'description', label: 'Description', type: 'area', wide: true }, { k: 'part_number', label: 'Our part number' }, { k: 'barcode', label: 'Barcode' }, { k: 'size', label: 'Size' }, { k: 'weight', label: 'Weight' }, { k: 'unit', label: 'Unit (ea, ft, box …)' }, { k: 'category', label: 'Group' }, { k: 'location', label: 'Where it is kept' },
     { k: 'cost_price', label: 'What it costs us', type: 'price' }, { k: 'markup_percent', label: 'Markup %', type: 'percent' }, { k: 'sell_price', label: 'Sell price (used without markup)', type: 'price' }, { k: 'taxable', label: 'Taxed', type: 'bool' }, { k: 'track_stock', label: 'Keep count of stock', type: 'bool' }, { k: 'min_qty', label: 'Remind me below', type: 'qty' }, { k: 'archived', label: 'Archived', type: 'bool' }];
@@ -470,14 +614,20 @@ pages.items = async () => {
   };
   return [head('Inventory', edit ? btn('go', '+ Item', async () => { const c = await forCompany('inventory'); if (c) await open({ company_id: c, unit: 'ea', taxable: 1, track_stock: 1 }); }) : null),
     table('items', items, [{ name: 'Item', first: 'asc', get: (i) => i.name + (i.archived ? ' (archived)' : '') }, { name: 'Part number', get: (i) => i.part_number }, { name: 'Size', get: (i) => i.size }, { name: 'Group', get: (i) => i.category }, { name: 'In stock', num: true, get: (i) => (i.track_stock ? stock[i.id] || 0 : 0), show: (i) => (i.track_stock ? el('span' + (i.min_qty && (stock[i.id] || 0) < i.min_qty ? '.bad' : ''), { textContent: `${decimal(stock[i.id] || 0, 3)} ${i.unit}` }) : '—') },
-      can('purchasing') || edit ? { name: 'Cost', num: true, get: (i) => i.cost_price, show: (i) => (cur(i) || '$') + decimal(i.cost_price, 4, 2) } : null, { name: 'Sells for', num: true, get: sell, show: (i) => (cur(i) || '$') + decimal(sell(i), 4, 2) }].filter(Boolean), { open: edit ? open : null, filters: [...companyFilter(), { name: 'Group', get: (i) => i.category }] })];
+      can('purchasing') || edit ? { name: 'Cost', num: true, get: (i) => i.cost_price, show: (i) => (cur(i) || '$') + decimal(i.cost_price, 4, 2) } : null, { name: 'Sells for', num: true, get: sell, show: (i) => (cur(i) || '$') + decimal(sell(i), 4, 2) }].filter(Boolean), { open: edit ? open : null, remove: edit ? 'item' : null, filters: [...companyFilter(), { name: 'Group', get: (i) => i.category }, { name: 'Supplier', get: (i) => sold[i.id], label: (i, x) => pts[x]?.name || '?' }, { name: 'Stock', get: (i) => (!i.track_stock ? 'Not counted' : (stock[i.id] || 0) <= 0 ? 'None left' : i.min_qty && (stock[i.id] || 0) < i.min_qty ? 'Running low' : 'In stock'), short: true }, { name: 'Archived', get: (i) => (i.archived ? 'Archived' : 'In use'), short: true }] })];
 };
 
 // ---- Vehicles, buildings, tools
-const ASSET = [{ k: 'name', label: 'Name', need: true }, { k: 'category', label: 'Kind', type: 'select', options: () => [['vehicle', 'Vehicle'], ['trailer', 'Trailer'], ['equipment', 'Equipment'], ['tool', 'Tool'], ['property', 'Building or land'], ['other', 'Other']] }, { k: 'make', label: 'Make' }, { k: 'model', label: 'Model' }, { k: 'year', label: 'Year' }, { k: 'serial', label: 'VIN or serial number' }, { k: 'plate', label: 'License plate' }, { k: 'location', label: 'Address or place' }, { k: 'meter_unit', label: 'Meter', type: 'select', options: () => [['', 'None'], ['mi', 'Miles'], ['km', 'Kilometers'], ['hr', 'Hours']] }, { k: 'purchased_on', label: 'Bought on', type: 'date' }, { k: 'price_cents', label: 'Bought for', type: 'money' }, { k: 'value_cents', label: 'Worth now', type: 'money' }, { k: 'notes', label: 'Notes', type: 'area', wide: true }, { k: 'archived', label: 'Sold or gone', type: 'bool' }];
+const ASSET = [{ k: 'name', label: 'Name', need: true }, { k: 'party_id', label: 'Belongs to', type: 'pick', none: 'Us', table: 'party' }, { k: 'category', label: 'Kind', type: 'select', options: () => [['vehicle', 'Vehicle'], ['trailer', 'Trailer'], ['equipment', 'Equipment'], ['tool', 'Tool'], ['property', 'Building or land'], ['other', 'Other']] }, { k: 'make', label: 'Make' }, { k: 'model', label: 'Model' }, { k: 'year', label: 'Year' }, { k: 'serial', label: 'VIN or serial number' }, { k: 'plate', label: 'License plate' }, { k: 'location', label: 'Address or place' }, { k: 'meter_unit', label: 'Meter', type: 'select', options: () => [['', 'None'], ['mi', 'Miles'], ['km', 'Kilometers'], ['hr', 'Hours']] }, { k: 'purchased_on', label: 'Bought on', type: 'date' }, { k: 'price_cents', label: 'Bought for', type: 'money' }, { k: 'value_cents', label: 'Worth now', type: 'money' }, { k: 'notes', label: 'Notes', type: 'area', wide: true }, { k: 'archived', label: 'Sold or gone', type: 'bool' }];
+/** The form for a vehicle, with its owner picked from the customers or added on the spot. */
+const assetForm = async (c) => { const k = await choices(c); return ASSET.map((f) => (f.k === 'party_id' ? k.customer('party_id', { label: 'Belongs to', none: 'Us' }) : f)); };
+async function newAsset(more = {}) {
+  const c = more.company_id || await forCompany('assets'); if (!c) return;
+  const r = await editRow('asset', 'Vehicle or asset', await assetForm(c), { company_id: c, category: 'vehicle', meter_unit: (await unitsOf(c)).distance, ...more }); if (r) go('#/asset/' + r.id);
+}
 pages.assets = async () => {
-  const kinds = Object.fromEntries(ASSET[1].options()), add = async () => { const c = await forCompany('assets'); if (!c) return; const r = await editRow('asset', 'Asset', ASSET, { company_id: c, category: 'vehicle', meter_unit: (await unitsOf(c)).distance }); if (r) go('#/asset/' + r.id); };
-  return [head('Vehicles, property and tools', can('assets', 'edit') ? [btn('go', '+ Asset', add), btn('warm', 'Add fuel', () => addFuel())] : null), table('assets', await rows('asset'), [{ name: 'Name', first: 'asc', get: (a) => a.name + (a.archived ? ' (gone)' : '') }, { name: 'Kind', get: (a) => kinds[a.category] || a.category }, { name: 'Make and model', get: (a) => [a.year, a.make, a.model].filter(Boolean).join(' ') }, { name: 'Plate', get: (a) => a.plate }, { name: 'Company', get: (a) => company(a.company_id).name }], { open: (a) => go('#/asset/' + a.id), filters: [...companyFilter(), { name: 'Kind', get: (a) => a.category, label: (a) => kinds[a.category] || a.category }] })];
+  const kinds = Object.fromEntries(ASSET.find((f) => f.k === 'category').options()), pts = await names('party'), owner = (a) => pts[a.party_id]?.name || 'Us';
+  return [head('Vehicles, property and tools', can('assets', 'edit') ? [btn('go', '+ Vehicle or asset', () => newAsset()), btn('warm', 'Add fuel', () => addFuel())] : null), table('assets', await rows('asset'), [{ name: 'Name', first: 'asc', get: (a) => a.name + (a.archived ? ' (gone)' : '') }, { name: 'Belongs to', get: owner }, { name: 'Kind', get: (a) => kinds[a.category] || a.category }, { name: 'Make and model', get: (a) => [a.year, a.make, a.model].filter(Boolean).join(' ') }, { name: 'Plate', get: (a) => a.plate }, { name: 'VIN or serial', get: (a) => a.serial }], { open: (a) => go('#/asset/' + a.id), remove: can('assets', 'edit') ? 'asset' : null, filters: [...companyFilter(), { name: 'Belongs to', get: owner }, { name: 'Kind', get: (a) => a.category, label: (a) => kinds[a.category] || a.category, short: true }, { name: 'Make', get: (a) => a.make }, { name: 'Gone', get: (a) => (a.archived ? 'Sold or gone' : 'In use'), short: true }] })];
 };
 async function editEvent(asset, row, kind) {
   const c = asset.company_id, k = await choices(c), r = row ? { ...row } : { company_id: c, asset_id: asset.id, kind, date: today(), full_tank: 1, cost_cents: 0, qty: 0, fuel_unit: (await unitsOf(c)).fuel }, seeMoney = can('money', 'edit', c), fuel = r.kind === 'fuel', until = ['insurance', 'registration', 'inspection', 'tax', 'warranty'].includes(r.kind);
@@ -490,7 +640,7 @@ async function editEvent(asset, row, kind) {
   if (ok) render();
 }
 async function addFuel() {
-  const list = (await rows('asset')).filter((a) => !a.archived && a.meter_unit); if (!list.length) { go('#/assets'); say('Add your vehicle first.'); return; }
+  const list = (await rows('asset')).filter((a) => !a.archived && a.meter_unit).sort((a, b) => !!a.party_id - !!b.party_id); if (!list.length) { go('#/assets'); say('Add your vehicle first.'); return; }
   const row = { id: localStorage.getItem('car') || list[0].id }; if (!list.some((a) => a.id === row.id)) row.id = list[0].id;
   if (list.length > 1 && !await dialog('Fuel for', [{ k: 'id', label: 'Vehicle', type: 'select', options: () => list.map((a) => [a.id, a.name]), wide: true }], row, { save: async () => true, label: 'Next' })) return;
   localStorage.setItem('car', row.id); await editEvent(list.find((a) => a.id === row.id), null, 'fuel');
@@ -500,12 +650,16 @@ pages.asset = async (id) => {
   const economy = Object.values(f.economy), kinds = (Object.keys(EVENTS)).filter((k) => k !== 'fuel' || unit);
   const plan = [{ k: 'name', label: 'What (Oil change …)', need: true, wide: true }, unit ? { k: 'every_meter', label: `Every … ${unit}`, type: 'tenths' } : null, { k: 'every_months', label: 'Every … months', type: 'whole' }, { k: 'last_on', label: 'Last done on', type: 'date' }, unit ? { k: 'last_meter', label: `Last done at, ${unit}`, type: 'tenths', empty: null } : null];
   const openPlan = async (p) => { if (await editRow('service_plan', 'Regular service', plan, p)) render(); };
-  return [head(a.name, edit ? btn('', 'Edit', async () => { if (await editRow('asset', 'Asset', ASSET, a)) render(); }) : null),
+  const owner = (await names('party'))[a.party_id], start = (type) => () => newDoc(type, { company: a.company_id, asset_id: a.id, party_id: a.party_id || null });
+  const invoiced = f.work.filter((w) => w.document.type === 'invoice' && !['draft', 'cancelled'].includes(w.document.status)).reduce((s, w) => s + w.cents, 0);
+  return [head(a.name, can('sales', 'edit', a.company_id) ? btn('go', '+ Invoice', start('invoice')) : null, can('work', 'edit', a.company_id) ? btn('go', '+ Work order', start('work_order')) : null, edit ? btn('', 'Edit', async () => { const r = await editRow('asset', 'Vehicle or asset', await assetForm(a.company_id), a); if (r === true) go('#/assets'); else if (r) render(); }) : null),
+    owner ? el('p', {}, 'Belongs to ', can('contacts', 'view', a.company_id) ? el('a', { href: '#/contact/' + owner.id, textContent: owner.name }) : el('b', { textContent: owner.name })) : null,
     el('p.dim', { textContent: [a.year, a.make, a.model, a.plate, a.serial, a.location].filter(Boolean).join(' · ') }),
-    el('div.tiles', {}, f.meter !== null ? tile(m(f.meter), 'Meter') : null, economy.length ? [tile(decimal(economy[economy.length - 1], 1), `Last ${f.economyUnit}`), tile(decimal(Math.round(economy.reduce((s, x) => s + x, 0) / economy.length), 1), 'On average')] : null, tile(cash(a, f.events.filter((e) => e.date.startsWith(year)).reduce((s, e) => s + e.cost_cents, 0)), 'Spent this year')),
+    el('div.tiles', {}, f.meter !== null ? tile(m(f.meter), 'Meter') : null, economy.length ? [tile(decimal(economy[economy.length - 1], 1), `Last ${f.economyUnit}`), tile(decimal(Math.round(economy.reduce((s, x) => s + x, 0) / economy.length), 1), 'On average')] : null, tile(cash(a, f.events.filter((e) => e.date.startsWith(year)).reduce((s, e) => s + e.cost_cents, 0)), 'Spent this year'), invoiced ? tile(cash(a, invoiced), 'Invoiced, before tax') : null),
+    f.work.length ? table('asset-work', f.work.map((w) => ({ ...w, id: w.document.id })), [{ name: 'What', get: (w) => w.document.title || w.what }, { name: 'Kind', get: (w) => DOC[w.document.type].one }, { name: 'Date', date: true, first: 'desc', get: (w) => w.document.date || '', show: (w) => day(w.document.date) }, { name: 'Number', get: (w) => w.document.number }, unit ? { name: READING[unit] || 'Meter', num: true, get: (w) => w.meter || 0, show: (w) => m(w.meter) } : null, { name: 'Status', get: (w) => DOC[w.document.type].status[w.document.status], show: (w) => tag(w.document.status, DOC[w.document.type].status[w.document.status]) }, { name: 'For this one', num: true, get: (w) => w.cents, show: (w) => (w.cents ? cash(a, w.cents) : '') }].filter(Boolean), { title: 'Invoices and work', open: (w) => go('#/doc/' + w.id), filters: [{ name: 'Kind', get: (w) => w.document.type, label: (w) => DOC[w.document.type].one, short: true }, { name: 'Status', get: (w) => DOC[w.document.type].status[w.document.status], short: true }] }) : null,
     edit ? card('Add', el('div.tools', {}, kinds.map((k) => btn(k === 'fuel' ? 'go' : 'plain', EVENTS[k], () => editEvent(a, null, k))))) : null,
     card('Regular service', el('table', {}, f.plans.map(({ plan: p, due_on: d, due_meter: dm }) => el('tr.open', { onclick: () => edit && openPlan(p) }, el('td', { textContent: p.name }), el('td', { textContent: [p.every_meter && `every ${m(p.every_meter)}`, p.every_months && `every ${p.every_months} months`].filter(Boolean).join(' or ') }), el('td', {}, el('span' + ((d && d < today()) || (dm && f.meter >= dm) ? '.bad' : ''), { textContent: ['Next', d && day(d), dm && `at ${m(dm)}`].filter(Boolean).join(' ') }))))), edit ? btn('plain', '+ Regular service', () => openPlan({ company_id: a.company_id, asset_id: a.id })) : null),
-    table('events', f.events, [{ name: 'Date', date: true, first: 'desc', get: (e) => e.date, show: (e) => day(e.date) }, { name: 'What', get: (e) => EVENTS[e.kind] || e.kind }, { name: 'Description', get: (e) => [e.qty ? `${decimal(e.qty, 3)} ${e.fuel_unit || 'gal'}` : '', f.economy[e.id] ? `${decimal(f.economy[e.id], 1)} ${f.economyUnit}` : '', e.description, e.expires_on ? `until ${day(e.expires_on)}` : ''].filter(Boolean).join(' · ') }, { name: 'Meter', num: true, get: (e) => e.meter || 0, show: (e) => m(e.meter) }, { name: 'Cost', num: true, get: (e) => e.cost_cents, show: (e) => (e.cost_cents ? cash(e, e.cost_cents) : '') }], { open: edit ? (e) => editEvent(a, e) : null, filters: [{ name: 'What', get: (e) => e.kind, label: (e) => EVENTS[e.kind] || e.kind }], total: (l) => money(l.reduce((s, e) => s + e.cost_cents, 0)) }),
+    table('asset-events', f.events, [{ name: 'Date', date: true, first: 'desc', get: (e) => e.date, show: (e) => day(e.date) }, { name: 'What', get: (e) => EVENTS[e.kind] || e.kind }, { name: 'Description', get: (e) => [e.qty ? `${decimal(e.qty, 3)} ${e.fuel_unit || 'gal'}` : '', f.economy[e.id] ? `${decimal(f.economy[e.id], 1)} ${f.economyUnit}` : '', e.description, e.expires_on ? `until ${day(e.expires_on)}` : ''].filter(Boolean).join(' · ') }, { name: 'Meter', num: true, get: (e) => e.meter || 0, show: (e) => m(e.meter) }, { name: 'Cost', num: true, get: (e) => e.cost_cents, show: (e) => (e.cost_cents ? cash(e, e.cost_cents) : '') }], { open: edit ? (e) => editEvent(a, e) : null, remove: edit ? 'asset_event' : null, filters: [{ name: 'What', get: (e) => e.kind, label: (e) => EVENTS[e.kind] || e.kind, short: true }], total: (l) => money(l.reduce((s, e) => s + e.cost_cents, 0)) }),
     await files('asset', a, edit)];
 };
 
@@ -513,13 +667,13 @@ pages.asset = async (id) => {
 const PROJECT = (k) => [{ k: 'name', label: 'Name', need: true }, k.customer(), { k: 'status', label: 'Status', type: 'select', options: () => [['active', 'Active'], ['closed', 'Finished']] }, { k: 'budget_cents', label: 'Budget', type: 'money' }, { k: 'start_on', label: 'Start', type: 'date' }, { k: 'due_on', label: 'Due', type: 'date' }, { k: 'notes', label: 'Notes', type: 'area', wide: true }, { k: 'archived', label: 'Archived', type: 'bool' }];
 pages.projects = async () => {
   const p = await names('party'), add = async () => { const c = await forCompany('projects'); if (!c) return; const r = await editRow('project', 'Project', PROJECT(await choices(c)), { company_id: c, status: 'active' }); if (r) go('#/project/' + r.id); };
-  return [head('Projects', can('projects', 'edit') ? btn('go', '+ Project', add) : null), table('projects', await rows('project'), [{ name: 'Name', first: 'asc', get: (x) => x.name }, { name: 'Customer', get: (x) => p[x.party_id]?.name || '' }, { name: 'Status', get: (x) => (x.status === 'closed' ? 'Finished' : 'Active') }, { name: 'Due', get: (x) => x.due_on || '', show: (x) => day(x.due_on) }, { name: 'Budget', num: true, get: (x) => x.budget_cents || 0, show: (x) => (x.budget_cents ? cash(x, x.budget_cents) : '') }], { open: (x) => go('#/project/' + x.id), filters: [...companyFilter(), { name: 'Status', get: (x) => (x.status === 'closed' ? 'Finished' : 'Active') }] })];
+  return [head('Projects', can('projects', 'edit') ? btn('go', '+ Project', add) : null), table('projects', await rows('project'), [{ name: 'Name', first: 'asc', get: (x) => x.name }, { name: 'Customer', get: (x) => p[x.party_id]?.name || '' }, { name: 'Status', get: (x) => (x.status === 'closed' ? 'Finished' : 'Active') }, { name: 'Due', get: (x) => x.due_on || '', show: (x) => day(x.due_on) }, { name: 'Budget', num: true, get: (x) => x.budget_cents || 0, show: (x) => (x.budget_cents ? cash(x, x.budget_cents) : '') }], { open: (x) => go('#/project/' + x.id), remove: can('projects', 'edit') ? 'project' : null, filters: [...companyFilter(), { name: 'Customer', get: (x) => x.party_id, label: (x) => p[x.party_id]?.name || '?' }, { name: 'Status', get: (x) => (x.status === 'closed' ? 'Finished' : 'Active'), short: true }] })];
 };
 pages.project = async (id) => {
   const f = await desk('project', { id }), p = f.project, seeMoney = can('money', 'view', p.company_id), pts = await names('party');
   return [head(p.name, can('projects', 'edit', p.company_id) ? btn('', 'Edit', async () => { const r = await editRow('project', 'Project', PROJECT(await choices(p.company_id)), p); if (r === true) go('#/projects'); else if (r) render(); }) : null), el('p.dim', { textContent: [pts[p.party_id]?.name, p.notes].filter(Boolean).join(' · ') }),
     el('div.tiles', {}, tile(hours(f.hours * 3600), 'Worked'), seeMoney ? [tile(cash(p, f.labor), 'Labor cost'), tile(cash(p, f.purchases), 'Purchases'), tile(cash(p, f.cost), p.budget_cents ? `Cost of ${cash(p, p.budget_cents)} budget` : 'Cost in total'), tile(cash(p, f.invoiced), 'Invoiced'), tile(cash(p, f.profit), 'Profit')] : null),
-    card('Work orders, quotes, invoices', el('table', {}, f.documents.map((d) => el('tr.open', { onclick: () => go('#/doc/' + d.id) }, el('td', { textContent: `${DOC[d.type].one} ${d.number}` }), el('td', { textContent: d.title }), el('td', {}, tag(d.status, DOC[d.type].status[d.status])), el('td.num', { textContent: d.total_cents ? cash(d, d.total_cents) : '' }))))), seeMoney ? card('Income and expenses', el('table', {}, f.txns.map((t) => el('tr.open', { onclick: () => editTxn(t) }, el('td', { textContent: day(t.date) }), el('td', { textContent: pts[t.party_id]?.name || '' }), el('td', { textContent: t.memo }), el('td.num', { textContent: cash(t, signed(t)) }))))) : null, await files('project', p, can('projects', 'edit', p.company_id))];
+    card('Work orders, quotes, invoices', el('table', {}, f.documents.map((d) => el('tr.open', { onclick: () => go('#/doc/' + d.id) }, el('td', {}, docCell(d)), el('td', { textContent: DOC[d.type].one }), el('td', {}, tag(d.status, DOC[d.type].status[d.status])), el('td.num', { textContent: d.total_cents ? cash(d, d.total_cents) : '' }))))), seeMoney ? card('Income and expenses', el('table', {}, f.txns.map((t) => el('tr.open', { onclick: () => editTxn(t) }, el('td', { textContent: day(t.date) }), el('td', { textContent: pts[t.party_id]?.name || '' }), el('td', { textContent: t.memo }), el('td.num', { textContent: cash(t, signed(t)) }))))) : null, await files('project', p, can('projects', 'edit', p.company_id))];
 };
 
 // ---- Statistics, on Home
@@ -549,7 +703,7 @@ pages.settings = async () => {
   if (!c && st.companies.length > 1) out.push(el('p.dim', { textContent: 'Pick a company at the top to change its people, rates and taxes.' }));
   if (c && can('admin', 'view', c)) {
     const people = await rows('member', null, true);
-    out.push(card('People', el('table', {}, people.filter((p) => p.company_id === c).map((p) => el('tr.open', { onclick: () => person(p) }, el('td', {}, el('b', { textContent: p.name })), el('td', { textContent: p.active ? roleName(p.access) : 'No access' }), el('td.num', { textContent: p.pay_cents ? `${money(p.pay_cents)}/h` : '' })))), can('admin', 'edit', c) ? btn('go', 'Invite someone', () => invite(c)) : null));
+    out.push(card('Who works here', el('table', {}, people.filter((p) => p.company_id === c).map((p) => el('tr.open', { onclick: () => person(p) }, el('td', {}, el('b', { textContent: p.name })), el('td', { textContent: p.active ? roleName(p.access) : 'No access' }), el('td.num', { textContent: p.pay_cents ? `${money(p.pay_cents)}/h` : '' })))), can('admin', 'edit', c) ? btn('go', 'Invite someone', () => invite(c)) : null));
   }
   if (c && can('sales', 'view', c)) for (const [t, title, list, show] of [
     ['rate', 'Hourly rates', [{ k: 'name', label: 'Name', need: true }, { k: 'hourly_cents', label: 'Per hour', type: 'money' }, { k: 'overtime_daily_minutes', label: 'Overtime after … minutes a day', type: 'whole', empty: null }, { k: 'overtime_weekly_minutes', label: 'Overtime after … minutes a week', type: 'whole', empty: null }, { k: 'overtime_percent', label: 'Overtime pays … % of the rate', type: 'whole' }], (r) => `${money(r.hourly_cents)}/h`],
@@ -630,8 +784,8 @@ async function linkServer() {
 }
 
 // ---- Around the pages
-const MENU = [['#/home', 'Home', () => true], ['#/time', 'Time', () => can('time', 'own')], ['#/work', 'Quotes, orders, invoices', () => can('work') || can('sales')], ['#/money', 'Money', () => can('money')], ['#/receipts', 'Receipts', () => can('purchasing', 'own')], ['#/buy', 'Purchasing', () => can('purchasing')], null, ['#/customers', 'Customers', () => can('contacts')], ['#/suppliers', 'Suppliers', () => can('contacts')], ['#/items', 'Inventory', () => can('inventory')], ['#/assets', 'Vehicles and assets', () => can('assets')], ['#/projects', 'Projects', () => can('projects')], null, ['#/settings', 'Settings', () => true]];
-const PARENT = { history: 'settings', doc: 'work', invoice: 'work', asset: 'assets', project: 'projects' };
+const MENU = [['#/home', 'Home', () => true], ['#/time', 'Time', () => can('time', 'own')], ['#/work', 'Quotes, orders, invoices', () => can('work') || can('sales')], ['#/money', 'Money', () => can('money')], ['#/receipts', 'Receipts', () => can('purchasing', 'own')], ['#/buy', 'Purchasing', () => can('purchasing')], null, ['#/people', 'People', () => can('contacts')], ['#/items', 'Inventory', () => can('inventory')], ['#/assets', 'Vehicles and assets', () => can('assets')], ['#/projects', 'Projects', () => can('projects')], null, ['#/settings', 'Settings', () => true]];
+const PARENT = { history: 'settings', doc: 'work', invoice: 'work', asset: 'assets', project: 'projects', contact: 'people', customers: 'people', suppliers: 'people' };
 let current = '', turn = 0, ticking;
 async function render() {
   const mine = ++turn, [path, query] = (location.hash.slice(2) || 'home').split('?'), [name, arg] = path.split('/'), page = pages[name] ? name : 'home';
@@ -649,20 +803,32 @@ async function render() {
   if (current !== path) { scrollTo(0, 0); current = path; }
   timer();
 }
+/** The symbols of the phone's timer notification. */
+const SIGN = { play: 'M8 5v14l11-7z', pause: 'M6 19h4V5H6zm8-14v14h4V5z', stop: 'M6 6h12v12H6z', edit: 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z' };
+const sym = (cls, signs, title, run) => { const b = btn(cls + '.sym', '', run, { title, 'aria-label': title }); b.innerHTML = signs.map((s) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${SIGN[s]}"/></svg>`).join(''); return b; };
+/** At the top of every page: what is running, a click for its details, and buttons that fit the state it's in. */
 async function timer() {
-  clearInterval(ticking); const box = $('#timer'); if (!can('time', 'own')) return;
-  const { entry, pauses } = await desk('running').catch(() => ({})); if (!entry) { box.textContent = ''; return; }
-  const show = () => { const now = Date.now(), off = pauses.reduce((s, p) => s + ((p.end_at || now) - p.start_at), 0), on = pauses.some((p) => !p.end_at); box.textContent = (on ? 'On a break · ' : '⏱ ') + hours(Math.max(0, (now - entry.start_at - off) / 1000)); };
+  clearInterval(ticking); const box = $('#timer'); if (!box || !can('time', 'own')) return;
+  const run = await desk('running').catch(() => null); if (!run) return;
+  const { entry, pauses } = run;
+  if (!entry) { box.replaceChildren(sym('go', ['play'], 'Punch in', async () => { await punchIn(); timer(); })); return; }
+  const docs = await names('document').catch(() => ({})), parties = await names('party').catch(() => ({})), d = docs[entry.work_order_id], on = pauses.some((p) => !p.end_at);
+  const about = (d && (d.title || d.description || d.number)) || parties[entry.party_id]?.name || entry.note || company(entry.company_id).name, who = d ? parties[d.party_id]?.name : '';
+  const top = el('b'), what = el('button.what' + (on ? '.rest' : ''), { type: 'button', title: 'Details of the running time', onclick: () => editTime(entry).catch((e) => say(e.message)) }, top, el('span', { textContent: [who, d?.title && d.number, S.state.companies.length > 1 && company(entry.company_id).name].filter(Boolean).join(' · ') || `since ${clock(entry.start_at)}` }));
+  const show = () => { const now = Date.now(), off = pauses.reduce((s, p) => s + ((p.end_at || now) - p.start_at), 0); top.textContent = `${hours(Math.max(0, (now - entry.start_at - off) / 1000))} · ${on ? 'On a break · ' : ''}${about}`; };
   show(); ticking = setInterval(show, 20000);
-  box.append(' ');
+  const stop = async () => { await change('punchOut'); say('Punched out.', true); };
+  box.replaceChildren(what, on ? sym('go', ['play'], 'Carry on after the break', async () => { await change('pause'); timer(); }) : sym('', ['pause'], 'Take a break', async () => { await change('pause'); timer(); }),
+    sym('danger', ['stop'], 'Punch out', async () => { await stop(); render(); }), sym('warm', ['stop', 'edit'], 'Punch out and edit the time', async () => { const e = await change('punchOut'); timer(); await editTime(e); render(); }));
 }
+addEventListener('rows-deleted', () => render());
 async function load() { S.state = await desk('state', { companies: [] }); if (S.company && !S.state.companies.some((c) => c.id === S.company)) S.company = ''; }
 async function reload() { forget(); await desk('refresh'); await load(); shell(); await render(); }
 function shell() {
   const pick = el('select', { 'aria-label': 'Company', onchange: () => { S.company = pick.value; localStorage.setItem('company', S.company); forget(); render(); } }, S.state.companies.length === 1 ? null : el('option', { value: '', textContent: 'All companies' }), S.state.companies.map((c) => el('option', { value: c.id, textContent: c.name + (c.away ? ' (offline)' : '') })));
   if (S.state.companies.length === 1) S.company = S.state.companies[0].id;
   pick.value = S.company;
-  $('#app').replaceChildren(el('div', { id: 'shell' }, el('nav'), el('div', { id: 'main' }, el('div', { id: 'top' }, el('button', { id: 'menu', textContent: '☰', title: 'Menu', onclick: () => $('nav').classList.toggle('show') }), pick, el('span.grow'), el('span', { id: 'timer' }), can('time', 'own') ? [btn('plain', 'Break', async () => { await change('pause'); timer(); }), btn('go', 'In / out', async () => { if ((await desk('running')).entry) { await change('punchOut'); say('Punched out.', true); render(); } else await punchIn(); })] : null, btn('plain', '⟳', async () => { forget(); await desk('refresh'); render(); }, { title: 'Get the latest' })), el('div', { id: 'page' }))));
+  $('#app').replaceChildren(el('div', { id: 'shell' }, el('nav'), el('div', { id: 'main' }, el('div', { id: 'top' }, el('button', { id: 'menu', textContent: '☰', title: 'Menu', onclick: () => $('nav').classList.toggle('show') }), pick, el('span.grow'), el('div', { id: 'timer' }), btn('plain', '⟳', async () => { forget(); await desk('refresh'); render(); }, { title: 'Get the latest' })), el('div', { id: 'page' }))));
 }
 
 function enter(kind) {

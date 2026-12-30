@@ -37,7 +37,10 @@ class Company(t: TableDef<Company>) : Entity(t) {
     var closedYears by text()
 }
 
-/** Someone money or work is exchanged with. The same business can be a customer and a supplier. */
+/**
+ * Someone money or work is exchanged with. The same business can be a customer and a supplier; saving a sale or a
+ * purchase ticks the right one by itself, see domain/People.
+ */
 class Party(t: TableDef<Party>) : Entity(t) {
     var name by text()
     var isCustomer by flag()
@@ -128,6 +131,12 @@ class Document(t: TableDef<Document>) : Entity(t) {
     var terms by text()
     /** The supplier's own invoice or slip number. */
     var theirNumber by text()
+    /** The customer's purchase order; a line can have its own. */
+    var poNumber by text()
+    /** What the meter of the vehicle ([assetId]) showed, in tenths of a [meterUnit]. */
+    var meter by optNumber()
+    /** "mi", "km" or "hr". */
+    var meterUnit by text("mi")
     /** Worked out from the lines on every save, so lists and reports don't have to load them. */
     var totalCents by number()
     var taxCents by number()
@@ -162,6 +171,12 @@ class Line(t: TableDef<Line>) : Entity(t) {
     var amountCents by number()
     var projectId by optText()
     var categoryId by optText()
+    var partNumber by text()
+    /** These three are only set when they differ from the whole document's. */
+    var poNumber by text()
+    var assetId by optText()
+    var meter by optNumber()
+    var meterUnit by text("mi")
 }
 
 /** Time worked. No end means the timer is running. */
@@ -251,6 +266,9 @@ class Txn(t: TableDef<Txn>) : Entity(t) {
     var billable by flag()
     var cleared by flag()
     var importKey by optText()
+    var poNumber by text()
+    /** The number on their invoice or receipt. */
+    var theirNumber by text()
 }
 
 /** Splits a transaction. When a transaction has splits, they add up to it and reports use them. */
@@ -262,8 +280,11 @@ class TxnSplit(t: TableDef<TxnSplit>) : Entity(t) {
     var projectId by optText()
     var assetId by optText()
     var itemId by optText()
+    /** Below zero when an item left, as on income. */
     var qty by number(1000)
     var amountCents by number()
+    var partNumber by text()
+    var poNumber by text()
 }
 
 class Item(t: TableDef<Item>) : Entity(t) {
@@ -315,6 +336,7 @@ class Asset(t: TableDef<Asset>) : Entity(t) {
     var purchasedOn by optText()
     var priceCents by number()
     var valueCents by number()
+    /** The customer it belongs to; empty when it's ours. */
     var partyId by optText()
     /** "mi", "km", "hr" or empty for things without a meter. */
     var meterUnit by text()
@@ -379,7 +401,7 @@ class Attachment(t: TableDef<Attachment>) : Entity(t) {
     var projectId by optText()
 }
 
-/** A receipt that was read and waits for a person to approve it. */
+/** A receipt, invoice or check that was read and waits for a person to approve it. */
 class Receipt(t: TableDef<Receipt>) : Entity(t) {
     var status by text("review")
     var source by text()
@@ -401,6 +423,15 @@ class Receipt(t: TableDef<Receipt>) : Entity(t) {
     /** Who handed it in. */
     var memberId by optText()
     var txnId by optText()
+    /** "expense" (we paid), "income" (we got it) or empty when that couldn't be told and a person has to say. */
+    var direction by text(TxnType.EXPENSE)
+    /** "receipt", "invoice" or "check". */
+    var kind by text("receipt")
+    var checkNumber by text()
+    var theirNumber by text()
+    var poNumber by text()
+    /** The invoice or purchase invoice this pays. */
+    var documentId by optText()
 }
 
 /** A person who can use this company, and what they may do ([com.bookwatch.shared.access.Access]). */
@@ -459,10 +490,10 @@ object Tables {
 
     /** Columns looked up often enough to need an index. */
     val indexed: Map<String, List<String>> = mapOf(
-        "line" to listOf("document_id", "source_line_id"),
+        "line" to listOf("document_id", "source_line_id", "asset_id"),
         "time_entry" to listOf("start_at", "work_order_id", "invoice_id"),
         "time_pause" to listOf("entry_id"),
-        "document" to listOf("type", "party_id", "project_id"),
+        "document" to listOf("type", "party_id", "project_id", "asset_id"),
         "txn" to listOf("date", "document_id"),
         "txn_split" to listOf("txn_id"),
         "item_vendor" to listOf("item_id"),

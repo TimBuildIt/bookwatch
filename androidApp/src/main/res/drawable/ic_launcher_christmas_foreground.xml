@@ -1,23 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The stopwatch wearing a Santa hat (Christmas launcher icon). -->
+<!-- The book wearing a Santa hat (Christmas launcher icon). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- dial -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="5"
-        android:pathData="M32,60a22,22 0 1,0 44,0a22,22 0 1,0 -44,0" />
-    <!-- hands -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="4"
-        android:strokeLineCap="round"
-        android:pathData="M54,60L54,47M54,60L64,65" />
+    <group android:scaleX="1.35" android:scaleY="1.35" android:translateX="21.6" android:translateY="27">
+        <path android:fillColor="#FFFFFF" android:pathData="M10,11h11q3,0 3,3v24q0,-3 -3,-3H10zM38,11H27q-3,0 -3,3v24q0,-3 3,-3h11z" />
+        <path android:strokeColor="#C62828" android:strokeWidth="1" android:pathData="M24,14v24" />
+        <path android:strokeColor="#C62828" android:strokeWidth="2.5" android:pathData="M28.5,23l3,3 5,-6" />
+    </group>
     <!-- hat: dark red cone flopping right, white band and pom-pom -->
     <path
         android:fillColor="#8E0000"

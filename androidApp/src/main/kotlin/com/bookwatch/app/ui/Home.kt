@@ -1,5 +1,13 @@
 package com.bookwatch.app.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -123,7 +131,7 @@ fun Shell() {
             Column {
                 TopAppBar(
                     title = { Text(if (now == 0) "BookWatch" else tabs[now].label) }, colors = BarColors(),
-                    actions = { TimerButton(); if (servers == true) IconButton({ core.syncer.now(tell = true) }, enabled = !syncing) { Icon(Icons.Filled.Sync, if (syncing) "Syncing" else "Sync now", tint = if (syncing) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface) } },
+                    actions = { TimerButton(rights.own(Area.Time)); if (servers == true) IconButton({ core.syncer.now(tell = true) }, enabled = !syncing) { Icon(Icons.Filled.Sync, if (syncing) "Syncing" else "Sync now", tint = if (syncing) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface) } },
                 )
                 if (LocalHoliday.current == Holiday.Christmas) ChristmasLights()
             }
@@ -141,19 +149,29 @@ fun rememberNow(every: Long = 1_000): Long {
     return now
 }
 
-class RunningNow(val entry: TimeEntry, val paused: Boolean, val offBefore: Long, val pauseStart: Long?, val work: String) {
+class RunningNow(val entry: TimeEntry, val paused: Boolean, val offBefore: Long, val pauseStart: Long?, val work: String, val about: String) {
     fun worked(now: Long) = ((pauseStart ?: now) - entry.startAt - offBefore).coerceAtLeast(0).milliseconds
 }
 fun runningNow(c: Core): RunningNow? = c.time.running()?.let { e ->
     val p = c.time.pauses(e.id); val open = p.firstOrNull { it.endAt == null }
-    RunningNow(e, open != null, p.sumOf { (it.endAt ?: it.startAt) - it.startAt } + e.breakMinutes * 60_000, open?.startAt, listOfNotNull(c.store.get(Tables.party, e.partyId)?.name, title(c.store.get(Tables.document, e.workOrderId)), c.store.get(Tables.company, e.companyId)?.name).joinToString(" · "))
+    val d = c.store.get(Tables.document, e.workOrderId); val party = c.store.get(Tables.party, d?.partyId ?: e.partyId)?.name; val firm = c.store.get(Tables.company, e.companyId)?.name
+    RunningNow(e, open != null, p.sumOf { (it.endAt ?: it.startAt) - it.startAt } + e.breakMinutes * 60_000, open?.startAt, listOfNotNull(title(d, party) ?: party, firm).joinToString(" · "), d?.title?.ifBlank { null } ?: party ?: e.note.ifBlank { null } ?: firm.orEmpty())
 }
 
 @Composable
-private fun TimerButton() {
-    val run by load("time_entry", "time_pause", "document", "party", query = ::runningNow)
-    val r = run ?: return
-    Text((if (r.paused) "Break " else "") + r.worked(rememberNow()).formatHms(), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+private fun RowScope.TimerButton(own: Boolean) {
+    val core = LocalCore.current; val nav = LocalNav.current
+    val run by load("time_entry", "time_pause", "document", "party") { c -> listOf(runningNow(c)) }
+    if (!own || run == null) return
+    val r = run!![0]
+    if (r == null) { IconButton({ punchIn(nav) }) { Icon(Icons.Filled.PlayArrow, "Punch in", tint = MaterialTheme.colorScheme.primary) }; return }
+    val color = if (r.paused) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+    Column(Modifier.widthIn(max = 150.dp).clickable { nav.open { EditTime(r.entry.id, r.entry.companyId) } }.padding(horizontal = 6.dp, vertical = 4.dp), horizontalAlignment = Alignment.End) {
+        Text(r.worked(rememberNow()).formatHms(), color = color, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text((if (r.paused) "Break · " else "") + r.about, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
+    IconButton({ core.act { core.time.pauseOrResume() } }, Modifier.size(40.dp)) { Icon(if (r.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (r.paused) "Resume" else "Break", tint = MaterialTheme.colorScheme.secondary) }
+    IconButton({ core.act { core.time.punchOut() } }, Modifier.size(40.dp)) { Icon(Icons.Filled.Stop, "Punch out", tint = MaterialTheme.colorScheme.error) }
 }
 
 @Composable
@@ -170,9 +188,11 @@ private fun HomeTab(rights: Rights) {
                 Text(r.worked(rememberNow()).formatHms(), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
                 Note("Since ${clock(r.entry.startAt)}" + if (r.paused) " · on a break" else "")
                 Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp)) {
-                    BigButton(if (r.paused) "Resume" else "Break", MaterialTheme.colorScheme.tertiary) { core.act { core.time.pauseOrResume() } }
-                    BigButton("Punch out", MaterialTheme.colorScheme.error) { core.act { core.time.punchOut() } }
-                    BigButton("Edit") { nav.open { EditTime(r.entry.id, r.entry.companyId) } }
+                    val edit = { nav.open { EditTime(r.entry.id, r.entry.companyId) } }
+                    SignButton(if (r.paused) "Resume" else "Break", if (r.paused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary, if (r.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause) { core.act { core.time.pauseOrResume() } }
+                    SignButton("Punch out", MaterialTheme.colorScheme.error, Icons.Filled.Stop) { core.act { core.time.punchOut() } }
+                    SignButton("Punch out and edit", MaterialTheme.colorScheme.tertiary, Icons.Filled.Stop, Icons.Filled.Edit) { core.act({ _: Any? -> edit() }) { core.time.punchOut() } }
+                    BigButton("Details") { edit() }
                 }
             }
         }
@@ -205,7 +225,7 @@ private fun HomeTab(rights: Rights) {
         if (rights.view(Area.Work)) Section("Open work orders") {
             orders.orEmpty().take(20).forEachIndexed { i, (d, party) ->
                 if (i > 0) HorizontalDivider()
-                ListRow(title(d)!!, co.with(d.companyId, party, d.scheduledOn?.let { "planned ${day(it)}" }), "", DocKind.WorkOrder.statusLabel(d.status), statusColor(d.status), modifier = Modifier.clickable { nav.open { DocPage(d.id) } })
+                ListRow(d.title.ifBlank { title(d)!! }, co.with(d.companyId, party, d.number, d.scheduledOn?.let { "planned ${day(it)}" }), "", DocKind.WorkOrder.statusLabel(d.status), statusColor(d.status), modifier = Modifier.clickable { nav.open { DocPage(d.id) } })
             }
             if (orders?.isEmpty() == true) Note("None. Start one with “New work order”.")
         }
@@ -213,6 +233,11 @@ private fun HomeTab(rights: Rights) {
 }
 
 private const val FEW = 5
+
+/** A button with symbols instead of words, like the ones in the timer's notification. */
+@Composable
+private fun SignButton(label: String, color: Color, vararg signs: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) =
+    androidx.compose.material3.Button(onClick, shape = MaterialTheme.shapes.small, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp)) { signs.forEachIndexed { i, s -> Icon(s, if (i == 0) label else null) } }
 
 fun openRow(nav: Nav, r: Reminder) = when (r.table) {
     "document" -> nav.open { DocPage(r.id) }
@@ -276,7 +301,7 @@ private fun PunchIn(company: String, order: String?) {
         core.act({ nav.back(); if (core.settings.now.timerNotification) activity?.wantNotifications() }) { core.time.punchIn(company, e.partyId, e.workOrderId, e.projectId, e.startAt.coerceAtMost(System.currentTimeMillis())) }
     }) {
         form.Pick("Work order", k.orderOptions, e::workOrderId, none = "No work order", onChange = { id -> k.orders.firstOrNull { it.id == id }?.let { e.partyId = it.partyId } })
-        form.Pick("Customer", k.customers, e::partyId, was = k.was(Tables.party, e.partyId), onAdd = if (contacts) ({ e.partyId = k.addParty(it, true) }) else null, onChange = { e.workOrderId = null })
+        form.Pick("Customer", k.customers, e::partyId, was = k.was(Tables.party, e.partyId), onAdd = if (contacts) ({ e.partyId = k.addParty(it) }) else null, onChange = { e.workOrderId = null })
         form.changes
         TimeBox("Started at", local(e.startAt).time, { t ->
             val today = local(System.currentTimeMillis()).date

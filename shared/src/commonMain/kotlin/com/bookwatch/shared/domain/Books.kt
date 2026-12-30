@@ -3,6 +3,7 @@ package com.bookwatch.shared.domain
 import com.bookwatch.shared.schema.Asset
 import com.bookwatch.shared.schema.AssetEvent
 import com.bookwatch.shared.schema.Attachment
+import com.bookwatch.shared.schema.DocType
 import com.bookwatch.shared.schema.EventKind
 import com.bookwatch.shared.schema.Receipt
 import com.bookwatch.shared.schema.ServicePlan
@@ -73,78 +74,83 @@ class Books(private val store: Store, private val documents: Documents, private 
     // ---- Receipts
 
     /** A receipt waiting for approval, filled in from what could be read and from what this supplier usually is. */
-    fun suggest(company: String, text: String, source: String, fileHash: String, id: String = com.bookwatch.shared.schema.newId()): Receipt {
-        val suppliers = store.of(Tables.party, listOf(company), "is_supplier = 1")
-        val guess = ReceiptParser.parse(text, suppliers.map { it.name }, today())
-        val party = suppliers.firstOrNull { it.name.equals(guess.vendor, ignoreCase = true) }
-        val lastTime = party?.let { store.of(Tables.txn, listOf(company), "party_id = ? AND type = 'expense'", listOf(it.id), "date DESC LIMIT 1").firstOrNull() }
-        return Tables.receipt.new(company, id) {
-            this.source = source
-            vendorName = guess.vendor
-            partyId = party?.id
-            date = guess.date
-            totalCents = guess.totalCents
-            taxCents = guess.taxCents
-            categoryId = party?.categoryId ?: lastTime?.categoryId
-            accountId = lastTime?.accountId ?: store.get(Tables.company, company)?.moneyAccountId
-            lines = ReceiptParser.encode(guess.lines.map { l -> l.copy(itemId = matchItem(company, party?.id, l)) })
-            rawText = text.take(20_000)
-            this.fileHash = fileHash
-        }
+    fun suggest(company: String, text: String, source: String, fileHash: String, id: String = com.bookwatch.shared.schema.newId()): Receipt = Tables.receipt.new(company, id) {
+        this.source = source
+        this.fileHash = fileHash
+        receipts(company).fill(this, text)
     }
 
-    private fun matchItem(company: String, partyId: String?, l: ReceiptLine): String? {
-        if (partyId != null && l.partNumber.isNotEmpty()) {
-            store.of(Tables.itemVendor, listOf(company), "party_id = ? AND part_number = ?", listOf(partyId, l.partNumber)).firstOrNull()?.let { return it.itemId }
-        }
-        return store.of(Tables.item, listOf(company), "LOWER(name) = LOWER(?)", listOf(l.description)).firstOrNull()?.id
-    }
+    /** Reads a waiting receipt again from its text, with what the program has learned since. Nothing is saved. */
+    fun readAgain(r: Receipt): Receipt = r.apply { receipts(companyId).fill(this, rawText) }
+
+    /** The person says which way the money went: the name, category, account and invoice follow. Nothing is saved. */
+    fun turn(r: Receipt, direction: String): Receipt = r.apply { receipts(companyId).turn(this, direction) }
+
+    private fun receipts(id: String) = Receipts(object : ReceiptFacts {
+        private val of = listOf(id)
+        override val company = store.get(Tables.company, id)
+        override val people = store.of(Tables.member, of).map { it.name }
+        override val parties = store.of(Tables.party, of)
+        override val items by lazy { store.of(Tables.item, of) }
+        override val vendors by lazy { store.of(Tables.itemVendor, of) }
+        override fun lastTxn(partyId: String, type: String) = store.of(Tables.txn, of, "party_id = ? AND type = ?", listOf(partyId, type), "date DESC LIMIT 1").firstOrNull()
+        override fun open(type: String) = store.of(Tables.document, of, "type = ? AND status IN ('sent', 'partial', 'open')", listOf(type)).map { it to it.totalCents - documents.paidCents(it) }
+    }, today())
 
     fun problem(r: Receipt): String? = when {
+        r.direction != TxnType.INCOME && r.direction != TxnType.EXPENSE -> "Say whether this money came in or went out."
         r.date == null || !isIsoDate(r.date!!) -> "Pick a date."
-        r.totalCents <= 0 -> "Enter the total."
-        r.partyId == null && r.vendorName.isBlank() -> "Enter who it's from."
+        r.totalCents == 0L -> "Enter the total."
+        r.partyId == null && r.vendorName.isBlank() && r.documentId == null -> if (r.direction == TxnType.INCOME) "Enter who paid." else "Enter who was paid."
         else -> null
     }
 
     /**
-     * Puts a receipt into the books as an expense, with its picture linked to it. Lines matched to an item go into
-     * stock and update that supplier's price; the rest of the total is one split.
+     * Puts a receipt or check into the books as money out or in, with its picture linked to it. Everything listed on it
+     * becomes a split with its part number, purchase order and vehicle; lines matched to an item also change the stock and
+     * teach that supplier's price. What the list doesn't explain, such as tax, is a split of its own.
      */
     fun approve(r: Receipt): Txn = store.tx {
         problem(r)?.let { throw BookException(it) }
         store.get(Tables.receipt, r.id)?.let { if (it.status == "approved") throw BookException("This receipt has already been approved.") }
-        val party = store.get(Tables.party, r.partyId) ?: store.of(Tables.party, listOf(r.companyId), "LOWER(name) = LOWER(?)", listOf(r.vendorName.trim())).firstOrNull()
-            ?: Tables.party.new(r.companyId) { name = r.vendorName.trim(); isSupplier = true; categoryId = r.categoryId }
-        if (!party.isSupplier) party.isSupplier = true
-        store.save(party)
+        val income = r.direction == TxnType.INCOME
+        val pays = store.get(Tables.document, r.documentId)?.takeIf { it.deletedAt == null && it.type == if (income) DocType.INVOICE else DocType.BILL }
+        val party = store.get(Tables.party, pays?.partyId ?: r.partyId) ?: store.of(Tables.party, listOf(r.companyId), "LOWER(name) = LOWER(?)", listOf(r.vendorName.trim())).firstOrNull()
+            ?: Tables.party.new(r.companyId) { name = r.vendorName.trim(); if (!income) categoryId = r.categoryId }.also { store.save(it) }
+        val lines = if (pays != null) emptyList() else ReceiptParser.decode(r.lines).filter { it.amountCents != 0L }
         val txn = Tables.txn.new(r.companyId) {
-            type = TxnType.EXPENSE
+            type = r.direction
             date = r.date!!
             accountId = r.accountId
             partyId = party.id
             amountCents = r.totalCents
             taxCents = r.taxCents
-            categoryId = r.categoryId
-            projectId = r.projectId
+            categoryId = if (pays == null) r.categoryId else null
+            projectId = r.projectId ?: pays?.projectId
             workOrderId = r.workOrderId
             assetId = r.assetId
-            billable = r.workOrderId != null
-            memo = r.memo
+            billable = r.workOrderId != null && !income && pays == null
+            memo = r.memo.ifBlank { pays?.let { "${DocKind.of(it.type).label} ${it.number}" }.orEmpty() }
+            documentId = pays?.id
+            if (r.kind == ReceiptKind.CHECK) method = "Check"
+            checkNumber = r.checkNumber
+            theirNumber = r.theirNumber
+            poNumber = r.poNumber
         }
-        val stocked = ReceiptParser.decode(r.lines).filter { it.itemId != null || it.categoryId != null }
-        val splits = stocked.map { l ->
+        val splits = lines.map { l ->
             Tables.txnSplit.new(r.companyId) {
-                description = l.description; itemId = l.itemId; qty = l.qty; amountCents = l.amountCents
-                categoryId = l.categoryId ?: r.categoryId; projectId = r.projectId; assetId = r.assetId
+                description = l.description; itemId = l.itemId; amountCents = l.amountCents; partNumber = l.partNumber; poNumber = l.poNumber
+                // Bought things come in; sold and returned ones go out.
+                qty = kotlin.math.abs(l.qty) * if (l.itemId != null && income != l.amountCents < 0) -1 else 1
+                categoryId = l.categoryId ?: r.categoryId; projectId = l.projectId ?: r.projectId; assetId = l.assetId ?: r.assetId
             }
         }.toMutableList()
         val rest = r.totalCents - splits.sumOf { it.amountCents }
         if (splits.isNotEmpty() && rest != 0L) splits += Tables.txnSplit.new(r.companyId) {
-            description = "Everything else, with tax"; amountCents = rest; categoryId = r.categoryId; projectId = r.projectId; assetId = r.assetId
+            description = if (rest == r.taxCents) "Sales tax" else "Everything else, with tax"; amountCents = rest; categoryId = r.categoryId; projectId = r.projectId; assetId = r.assetId
         }
         save(txn, splits)
-        stocked.forEach { l -> if (l.itemId != null && l.qty > 0) learnPrice(r.companyId, l.itemId, party.id, l.partNumber, roundDiv(l.amountCents * 100 * 1000, l.qty), r.date!!) }
+        if (!income) lines.forEach { l -> if (l.itemId != null && l.qty > 0 && l.amountCents > 0) learnPrice(r.companyId, l.itemId, party.id, l.partNumber, roundDiv(l.amountCents * 100 * 1000, l.qty), r.date!!) }
         store.list(Tables.attachment, "owner_id = ?", listOf(r.id)).forEach { move(it, "txn", txn.id, r.projectId) }
         r.status = "approved"
         r.txnId = txn.id
@@ -225,6 +231,7 @@ class Books(private val store: Store, private val documents: Documents, private 
     }
 
     fun events(assetId: String): List<AssetEvent> = store.list(Tables.assetEvent, "asset_id = ?", listOf(assetId), "date DESC, meter DESC")
+    val vehicles = Vehicles(store)
 
     companion object {
         fun eventLabel(kind: String) = when (kind) {
@@ -261,8 +268,6 @@ class Books(private val store: Store, private val documents: Documents, private 
             units == Units.Metric -> "L/100 km"
             else -> "mpg"
         }
-
-        fun currentMeter(events: List<AssetEvent>): Long? = events.mapNotNull { it.meter }.maxOrNull()
     }
 }
 
@@ -285,7 +290,9 @@ class Reminders(private val store: Store, private val books: Books, private val 
             out += Reminder(if (d.type == "invoice") "$who hasn't paid ${d.number}" else "Pay ${d.theirNumber.ifBlank { d.number }} to $who", day(d.dueOn!!), d.dueOn, "document", d.id, company, d.dueOn!! < now)
         }
         val assets = store.of(Tables.asset, listOf(company), "archived = 0")
-        assets.forEach { a ->
+        assets.forEach { found ->
+            // Whose it is matters: these are the ones to call a customer about.
+            val a = found.apply { store.get(Tables.party, partyId)?.let { name = "$name (${it.name})" } }
             val events = books.events(a.id)
             events.filter { it.expiresOn != null }.groupBy { it.kind }.forEach { (kind, list) ->
                 val last = list.maxBy { it.expiresOn!! }
@@ -302,7 +309,7 @@ class Reminders(private val store: Store, private val books: Books, private val 
 
     private fun service(a: Asset, p: ServicePlan, events: List<AssetEvent>, now: String, until: String): Reminder? {
         val (dueOn, dueMeter) = nextService(p)
-        val meter = Books.currentMeter(events)
+        val meter = books.vehicles.meter(a, events)
         // A tenth of the interval ahead counts as soon.
         val byMeter = dueMeter != null && meter != null && meter >= dueMeter - p.everyMeter / 10
         val byDate = dueOn != null && dueOn <= until

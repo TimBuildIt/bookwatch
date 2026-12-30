@@ -1,5 +1,8 @@
 package com.bookwatch.app
 
+import com.bookwatch.shared.money.formatDecimal
+import com.bookwatch.shared.schema.Asset
+import com.bookwatch.shared.domain.about
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -37,7 +40,7 @@ import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
 
 /** Draws a quote, work order, invoice or purchase order on US Letter pages. */
-class Paper(private val company: Company, private val doc: Document, private val lines: List<Line>, private val party: Party?, private val paid: Long, private val logo: Bitmap?) {
+class Paper(private val company: Company, private val doc: Document, private val lines: List<Line>, private val assets: Map<String, Asset>, private val party: Party?, private val paid: Long, private val logo: Bitmap?) {
     private val pdf = PdfDocument()
     private var page: PdfDocument.Page? = null
     private var number = 0
@@ -93,6 +96,8 @@ class Paper(private val company: Company, private val doc: Document, private val
         val after = y
         if (doc.siteAddress.isNotBlank()) { y = start; y += block("Job", M + 280, 230f, bold); y += block(doc.siteAddress, M + 280, 230f) }
         y = maxOf(y, after) + 16
+        val about = listOfNotNull(doc.poNumber.takeIf { it.isNotBlank() }?.let { "PO $it" }, assets[doc.assetId]?.about(), doc.meter?.let { "${formatDecimal(it, 1, 0)} ${doc.meterUnit}" }).joinToString(" · ")
+        if (about.isNotEmpty()) y += block(about, M, W - 2 * M) + 6
         if (doc.title.isNotBlank()) y += block(doc.title, M, W - 2 * M, TextPaint(bold).apply { textSize = 12f }) + 4
         if (doc.description.isNotBlank()) y += block(doc.description, M, W - 2 * M) + 8
 
@@ -108,7 +113,8 @@ class Paper(private val company: Company, private val doc: Document, private val
         }
         heads()
         lines.forEach { l ->
-            val h = StaticLayout.Builder.obtain(l.description, 0, l.description.length, text, wide.toInt()).build().height
+            val words = listOf(l.description, l.about(assets[l.assetId]?.about(serial = false))).filter { it.isNotEmpty() }.joinToString("\n")
+            val h = StaticLayout.Builder.obtain(words, 0, words.length, text, wide.toInt()).build().height
             val before = number
             room(h + 8f)
             if (number != before) heads()
@@ -118,7 +124,7 @@ class Paper(private val company: Company, private val doc: Document, private val
                 block(formatPrice(l.unitPrice + roundDiv(l.unitPrice * l.markupPercent, 100_000), company.currency), W - M - 150, 70f, text, true)
                 block(money(l.amountCents), W - M - 75, 75f, text, true)
             }
-            y += maxOf(block(l.description, x0, wide), 12f) + 4
+            y += maxOf(block(words, x0, wide), 12f) + 4
             c.drawLine(M, y, W - M, y, rule); y += 4
         }
         if (priced) {
