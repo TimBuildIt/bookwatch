@@ -1,6 +1,5 @@
-package com.bookwatch.server
+package com.bookwatch.desk
 
-import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.bookwatch.shared.domain.Accounting
 import com.bookwatch.shared.domain.Billing
 import com.bookwatch.shared.domain.BookException
@@ -31,25 +30,17 @@ import com.bookwatch.shared.schema.Txn
 import com.bookwatch.shared.schema.TxnSplit
 import com.bookwatch.shared.schema.isUuid
 import com.bookwatch.shared.schema.newId
-import com.bookwatch.shared.store.Connection
-import com.bookwatch.shared.store.Link
 import com.bookwatch.shared.store.Store
 import com.bookwatch.shared.store.link
 import com.bookwatch.shared.store.links
-import com.bookwatch.shared.store.saveConnection
 import com.bookwatch.shared.store.saveLink
-import com.bookwatch.shared.sync.FileVault
 import com.bookwatch.shared.sync.History
 import com.bookwatch.shared.sync.ServerException
-import com.bookwatch.shared.sync.KeepRules
 import com.bookwatch.shared.sync.Session
 import com.bookwatch.shared.sync.Sync
 import com.bookwatch.shared.sync.fromJson
-import com.bookwatch.shared.sync.saveKeepRules
 import com.bookwatch.shared.sync.toJson
 import com.bookwatch.shared.time.Periods
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.DateTimeUnit
@@ -67,51 +58,39 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
-import org.slf4j.LoggerFactory
-import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import com.bookwatch.shared.domain.Books as Ledgers
 
-/** The web pages of everyone signed in. */
-class Desks(private val auth: Auth, private val db: Db, private val folder: File) {
-    private val http = HttpClient(CIO)
-    private val open = ConcurrentHashMap<String, Desk>()
-    @Volatile var port = 8080
-
-    fun of(user: User): Desk = open.computeIfAbsent(user.id) { Desk(user, auth, db, http, "http://127.0.0.1:$port", File(folder.apply { mkdirs() }, "${user.id}.db")) }
-}
-
 /**
- * One person's web pages. Behind them is the same thing the phone has: a local database kept up to date by the same
- * sync, and the same shared rules for invoices, time and money. So the web and the phone can't disagree, permissions are
- * checked in one place, and companies on other servers keep working here while those servers are away. The database is a
- * copy and may be deleted.
+ * What the web page asks and changes. Behind it is the same thing the phone has: a local database and the same shared
+ * rules for invoices, time and money, so the web, the desktop and the phone can't disagree. How that database is kept up
+ * to date is up to where it runs: on a server for someone signed in there, or on a computer of its own.
  */
-class Desk(private val user: User, private val auth: Auth, private val db: Db, http: HttpClient, private val url: String, file: File) {
-    private val log = LoggerFactory.getLogger("bookwatch.desk")
-    private val store = Store(JdbcSqliteDriver("jdbc:sqlite:${file.absolutePath}"))
-    private var zone: TimeZone = TimeZone.currentSystemDefault()
+abstract class Desk(protected val store: Store) {
+    protected var zone: TimeZone = TimeZone.currentSystemDefault()
     private val today = { com.bookwatch.shared.domain.todayIso(zone) }
     private val documents = Documents(store, today)
     private val time = TimeBook(store)
     private val billing = Billing(store, documents, time)
-    private val books = Ledgers(store, documents, today)
+    protected val books = Ledgers(store, documents, today)
     private val reports = Reports(store, time)
     private val deleting = Deleting(store, documents, books, time)
     private val reminders = Reminders(store, books, documents, today)
     private val periods get() = Periods(zone)
-    private val token by lazy { auth.deskToken(user.id) }
-
-    // Files go straight between the browser and the server; this copy never holds any.
-    private val noFiles = object : FileVault {
-        override suspend fun read(id: String): ByteArray? = null
-        override suspend fun write(id: String, bytes: ByteArray) = Unit
-        override suspend fun remove(id: String) = Unit
-    }
-    private val sync = Sync(store, http, "desk-${user.id}", { token }, noFiles)
     private val busy = Mutex()
-    private var looked = 0L
-    private val waitUntil = HashMap<String, Long>()
+
+    protected abstract val sync: Sync
+
+    /** Who is using this, and the companies they may see. */
+    protected abstract fun session(): Session
+
+    /** Before every question. [force] when the person asked for the latest. */
+    protected abstract suspend fun refresh(force: Boolean)
+
+    /** Something was changed that a server may not have yet. */
+    protected abstract suspend fun changed()
+
+    /** Whether this company's server can't be reached at the moment. */
+    protected abstract fun away(company: String): Boolean
 
     suspend fun act(action: String, q: JsonObject, zoneId: String?): JsonElement = busy.withLock {
         zone = runCatching { TimeZone.of(zoneId!!) }.getOrDefault(TimeZone.currentSystemDefault())
@@ -119,49 +98,9 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
         val (result, changed) = try {
             answer(action, q)
         } catch (e: BookException) { throw Refused(400, e.message!!) } catch (e: IllegalStateException) { throw Refused(400, e.message ?: "That isn't possible.") } catch (e: IllegalArgumentException) { throw Refused(400, "Not readable: ${e.message}") }
-        if (changed) {
-            store.links().filter { store.dirtyCount(it.companyId) > 0 }.forEach { l ->
-                exchange(l.companyId)
-                val refused = store.refused(l.companyId)
-                if (refused.isNotEmpty()) {
-                    refused.forEach { (e, _) -> store.dropRefused(e) }
-                    exchange(l.companyId)
-                    throw Refused(403, refused.map { it.second }.distinct().joinToString(" "))
-                }
-            }
-        }
+        if (changed) changed()
         result
     }
-
-    private suspend fun refresh(force: Boolean) {
-        val now = Auth.now()
-        if (!force && now - looked < 3_000) return
-        looked = now
-        val session = session()
-        store.saveConnection(Connection("home", url, user.id, user.username))
-        val current = session.companies.associateBy { it.companyId }
-        store.links().filter { it.companyId !in current }.forEach { store.removeCompany(it.companyId) }
-        session.companies.forEach { c ->
-            if (store.link(c.companyId) == null) {
-                store.saveLink(Link(c.companyId, "home", c.memberId, c.access, 0, "", 0, "", null))
-                store.saveKeepRules(c.companyId, KeepRules(years = null))
-            }
-            if (force || now >= (waitUntil[c.companyId] ?: 0)) exchange(c.companyId)
-        }
-    }
-
-    private suspend fun exchange(company: String) {
-        try {
-            sync.run(company, heavy = false)
-            waitUntil.remove(company)
-        } catch (e: Exception) {
-            // The other server is away: show what we have, keep what was changed, and don't make every page wait for it.
-            waitUntil[company] = Auth.now() + 60_000
-            log.info("Couldn't bring {} up to date: {}", company, e.message)
-        }
-    }
-
-    private fun session(): Session = db.tx { c -> auth.describe(c, user.id) }
 
     // ---- Questions and changes
 
@@ -221,7 +160,7 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
                 is TimeEntry -> {
                     val old = store.get(Tables.timeEntry, e.id)
                     if (old == null && e.memberId == null) e.memberId = store.link(e.companyId)?.memberId
-                    if (old == null || old.partyId != e.partyId || old.workOrderId != e.workOrderId) time.assign(e, e.partyId, e.workOrderId, e.projectId)
+                    if (old == null || old.partyId != e.partyId || old.workOrderId != e.workOrderId || old.taskId != e.taskId) time.assign(e, e.partyId, e.workOrderId, e.projectId)
                     time.save(e)
                 }
                 is Txn, is Document, is Line, is TxnSplit -> throw Refused(400, "This is saved as a whole.")
@@ -245,7 +184,10 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
         "document" -> {
             val d = need(Tables.document, q.str("id"))
             obj(
-                "document" to d, "lines" to out(documents.lines(d.id)), "payments" to out(documents.payments(d.id)), "paid" to documents.paidCents(d),
+                "document" to d, "lines" to out(documents.lines(d.id)),
+                // An invoice made from work orders shows the same tasks.
+                "tasks" to if (d.type == DocType.WORK_ORDER) out(documents.tasks(d.id)) else out(documents.lines(d.id).mapNotNull { it.taskId }.distinct().mapNotNull { store.get(Tables.task, it) }),
+                "taskSums" to if (d.type == DocType.WORK_ORDER) billing.tasks(d, periods).map { mapOf("task_id" to it.task?.id, "seconds" to it.time.inWholeSeconds, "labor" to it.laborCents, "materials" to it.materialCents, "purchases" to it.purchaseCents, "total" to it.totalCents) } else emptyList<Any>(), "payments" to out(documents.payments(d.id)), "paid" to documents.paidCents(d),
                 "next" to DocKind.of(d.type).next.map { mapOf("type" to it, "label" to DocKind.of(it).label) },
                 "time" to if (d.type == DocType.WORK_ORDER) out(store.of(Tables.timeEntry, listOf(d.companyId), "work_order_id = ?", listOf(d.id), "start_at")) else JsonArray(emptyList()),
                 "expenses" to if (d.type == DocType.WORK_ORDER) out(store.of(Tables.txn, listOf(d.companyId), "work_order_id = ?", listOf(d.id), "date")) else JsonArray(emptyList()),
@@ -253,6 +195,13 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
                 "duplicate" to documents.numberTaken(d),
                 "made" to out(store.of(Tables.document, listOf(d.companyId), "source_id = ?", listOf(d.id))),
             ) to false
+        }
+        "addTask" -> out(documents.addTask(need(Tables.document, q.str("document")).also { check(it.type == DocType.WORK_ORDER) { "Only work orders have tasks." } }, q.str("name").orEmpty())) to true
+        // A work order made while picking one, for time or a purchase.
+        "quickOrder" -> {
+            val d = documents.new(q.str("company") ?: throw Refused(400, "Pick a company."), DocType.WORK_ORDER) { title = q.str("title").orEmpty(); partyId = q.str("party_id") }
+            documents.save(d, emptyList())
+            out(d) to true
         }
         "newDocument" -> {
             val c = q.str("company") ?: throw Refused(400, "Pick a company.")
@@ -315,7 +264,7 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
                 c, q.str("party_id"), orders, (q["entries"] as? JsonArray)?.let { q.texts("entries").toSet() },
                 LaborLines.entries.firstOrNull { it.name == q.str("style") } ?: LaborLines.PerDay, q.long("markup") ?: 0, periods,
             )
-            obj("document" to draft.document, "lines" to out(draft.lines), "timeLines" to draft.timeLines) to false
+            obj("document" to draft.document, "lines" to out(draft.lines), "tasks" to out(orders.flatMap { documents.tasks(it.id) }), "timeLines" to draft.timeLines) to false
         }
         "commitInvoice" -> {
             val d = into(Tables.document, q["document"]!!.jsonObject)
@@ -351,7 +300,7 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
         "readAgain" -> out(books.readAgain(into(Tables.receipt, q["receipt"]!!.jsonObject))) to false
 
         "running" -> obj("entry" to time.running(), "pauses" to out(time.running()?.let { time.pauses(it.id) }.orEmpty())) to false
-        "punchIn" -> out(time.punchIn(q.str("company") ?: throw Refused(400, "Pick a company."), q.str("party_id"), q.str("work_order_id"), null, q.long("at") ?: Auth.now())) to true
+        "punchIn" -> out(time.punchIn(q.str("company") ?: throw Refused(400, "Pick a company."), q.str("work_order_id"), q.str("task_id"), q.long("at") ?: System.currentTimeMillis())) to true
         "punchOut" -> out(time.punchOut()) to true
         "mirror" -> {
             val l = store.link(q.str("company") ?: "") ?: throw Refused(404, "You don't have access to this company.")
@@ -414,8 +363,8 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
                 val l = store.link(c.companyId)
                 val row = store.get(Tables.company, c.companyId)
                 mapOf(
-                    "id" to c.companyId, "name" to (row?.name?.ifBlank { null } ?: c.name), "currency" to (row?.currency ?: "$"), "access" to (l?.access ?: c.access), "member_id" to (l?.memberId ?: c.memberId),
-                    "via" to c.via, "unsent" to store.dirtyCount(c.companyId), "away" to (c.companyId in waitUntil), "problem" to l?.problem, "last_sync" to l?.lastSync, "mirror_to" to l?.mirrorTo,
+                    "id" to c.companyId, "name" to (row?.name?.ifBlank { null } ?: c.name), "currency" to (row?.currency ?: "$"), "access" to (l?.let { if (it.connectionId == null) it.accessRules().encode() else it.access } ?: c.access), "local" to (l != null && l.connectionId == null), "member_id" to (l?.memberId ?: c.memberId),
+                    "via" to c.via, "unsent" to store.dirtyCount(c.companyId), "away" to away(c.companyId), "problem" to l?.problem, "last_sync" to l?.lastSync, "mirror_to" to l?.mirrorTo,
                 )
             },
         )
@@ -441,6 +390,4 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
             "owedToUs" to reports.open(cs, DocType.INVOICE).sumOf { it.second }, "weOwe" to reports.open(cs, DocType.BILL).sumOf { it.second },
         )
     }
-
-    init { log.debug("Desk opened for {}", user.id) }
 }

@@ -36,6 +36,8 @@ class LinkedTest : Bench() {
     fun anotherServersCompanyShowsThroughMyOwn() {
         val boss = Shop()
         val mine = Shop()
+        boss.owner.documents.save(boss.owner.documents.new(boss.company, com.bookwatch.shared.schema.DocType.WORK_ORDER) { title = "Hall" }, emptyList())
+        boss.owner.sync(boss.company)
         val invite = runBlocking { boss.owner.api(boss.session).post("/companies/${boss.company}/invites", InviteRequest.serializer(), InviteRequest("Olive", Role.TimeOnly.access), Invite.serializer()) }
         val linked = runBlocking { mine.owner.api(mine.session).post("/links", LinkRequest.serializer(), LinkRequest(boss.owner.url, "olive", "password olive", invite.code), Session.serializer()) }
         assertEquals(setOf(mine.company to "", boss.company to boss.owner.url), linked.companies.map { it.companyId to it.via }.toSet())
@@ -44,7 +46,8 @@ class LinkedTest : Bench() {
         val phone = Phone(mine.owner.url)
         phone.signIn(runBlocking { phone.api(mine.session).post("/login", LoginRequest.serializer(), LoginRequest("owner", "correct horse", phone.device), Session.serializer()) })
         phone.sync(boss.company)
-        phone.time.punchIn(boss.company, null, null, at = System.currentTimeMillis() - 7_200_000)
+        val hall = phone.store.list(Tables.document, "title = 'Hall'").single()
+        phone.time.punchIn(boss.company, hall.id, at = System.currentTimeMillis() - 7_200_000)
         val e = phone.time.punchOut()
         phone.sync(boss.company)
         boss.owner.sync(boss.company)

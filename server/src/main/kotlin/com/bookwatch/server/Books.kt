@@ -58,7 +58,7 @@ class Lookup(private val c: Connection, private val company: String) {
     /** Fetches everything needed to judge [rows] at once. */
     fun parentsOf(table: String, rows: Collection<Row>) {
         when (table) {
-            "line" -> load("document", rows.map { it["document_id"] as String })
+            "line", "task" -> load("document", rows.map { it["document_id"] as String })
             "time_pause" -> load("time_entry", rows.map { it["entry_id"] as String })
             "attachment" -> rows.groupBy { it["owner_table"] as String }.forEach { (t, list) -> if (Tables.byName(t) != null) load(t, list.map { it["owner_id"] as String }) }
         }
@@ -174,7 +174,8 @@ class Books(private val db: Db) {
             val order = (new["work_order_id"] as String?)?.let { lookup.get("document", it) }
             val party = (order?.get("party_id") ?: new["party_id"]) as String?
             val company = lookup.get("company", seat.companyId)
-            val rate = (order?.get("rate_id") ?: party?.let { lookup.get("party", it) }?.get("rate_id") ?: company?.get("rate_id")) as String?
+            val task = (new["task_id"] as String?)?.let { lookup.get("task", it) }?.takeIf { it["document_id"] == new["work_order_id"] && it["deleted_at"] == null }
+            val rate = (task?.get("rate_id") ?: order?.get("rate_id") ?: party?.let { lookup.get("party", it) }?.get("rate_id") ?: company?.get("rate_id")) as String?
             val r = rate?.let { lookup.get("rate", it) }
             // An older app, or one that hadn't heard of a switch yet, may count in the other unit.
             val usual = if (company?.get("units") == Units.Metric.key) Units.Metric else Units.Imperial

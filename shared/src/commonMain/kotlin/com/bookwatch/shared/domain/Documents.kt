@@ -8,6 +8,7 @@ import com.bookwatch.shared.schema.Document
 import com.bookwatch.shared.schema.Line
 import com.bookwatch.shared.schema.LineKind
 import com.bookwatch.shared.schema.Tables
+import com.bookwatch.shared.schema.Task
 import com.bookwatch.shared.schema.TaxRate
 import com.bookwatch.shared.schema.Txn
 import com.bookwatch.shared.schema.TxnType
@@ -65,9 +66,30 @@ fun Document.label(party: String?): String {
     return listOf(about, party.orEmpty(), if (about.isEmpty()) date?.let(::shortDay).orEmpty() else "", number).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
+/** The lines of each task, in the order of [tasks]; the ones without a task come first, under null. */
+fun List<Line>.byTask(tasks: List<Task>): List<Pair<Task?, List<Line>>> {
+    val known = tasks.associateBy { it.id }; val groups = groupBy { known[it.taskId] }
+    return (listOf<Task?>(null) + tasks).mapNotNull { t -> groups[t]?.let { t to it } }
+}
+
 class Documents(private val store: Store, private val today: () -> String) {
 
     fun lines(documentId: String): List<Line> = store.list(Tables.line, "document_id = ?", listOf(documentId), "position, created_at")
+
+    /** The parts a work order is split into. */
+    fun tasks(documentId: String): List<Task> = store.list(Tables.task, "document_id = ?", listOf(documentId), "position, created_at")
+
+    /** The tasks that [lines] are under. */
+    fun tasksOf(lines: List<Line>): List<Task> = lines.mapNotNull { it.taskId }.distinct().mapNotNull { store.get(Tables.task, it) }
+
+    /** Adds a task to a work order, or finds the one that already has this name. */
+    fun addTask(order: Document, name: String): Task {
+        if (name.isBlank()) throw BookException("Give the task a name.")
+        val have = tasks(order.id)
+        return have.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: Tables.task.new(order.companyId) {
+            documentId = order.id; this.name = name.trim(); position = (have.maxOfOrNull { it.position } ?: -1) + 1
+        }.also { store.save(it) }
+    }
 
     /** One past the highest number in use, keeping its style: after INV-0042 comes INV-0043. */
     fun nextNumber(company: String, type: String): String {
@@ -144,7 +166,9 @@ class Documents(private val store: Store, private val today: () -> String) {
             store.delete(gone)
             store.list(Tables.timeEntry, "invoice_line_id = ?", listOf(gone.id)).forEach { it.invoiceId = null; it.invoiceLineId = null; it.lockedCents = null; store.save(it) }
         }
-        lines.forEachIndexed { i, l -> l.documentId = doc.id; l.position = i.toLong(); store.save(l) }
+        // On a work order only its own tasks count; other documents keep the one their line came from.
+        val own = if (doc.type == DocType.WORK_ORDER) tasks(doc.id).map { it.id }.toSet() else null
+        lines.forEachIndexed { i, l -> if (own != null && l.taskId !in own) l.taskId = null; l.documentId = doc.id; l.position = i.toLong(); store.save(l) }
         val t = totalsOf(lines, doc.taxPercent, doc.discountCents)
         if (doc.title.isBlank()) doc.title = ReceiptParser.summary(lines.map { it.description to it.amountCents })
         doc.totalCents = t.total
@@ -292,6 +316,8 @@ class Documents(private val store: Store, private val today: () -> String) {
         payments(doc.id).isNotEmpty() -> "${doc.number} has payments. Delete those first."
         doc.type == DocType.WORK_ORDER && store.list(Tables.timeEntry, "work_order_id = ? AND invoice_id IS NOT NULL", listOf(doc.id)).isNotEmpty() ->
             "${doc.number} has been invoiced. Delete the invoice first."
+        doc.type == DocType.WORK_ORDER && store.list(Tables.timeEntry, "work_order_id = ?", listOf(doc.id)).isNotEmpty() ->
+            "${doc.number} has time on it. Move that time to another work order or delete it first."
         store.list(Tables.line, "source_line_id IN (SELECT id FROM line WHERE document_id = ? AND deleted_at IS NULL) AND document_id IN (SELECT id FROM document WHERE deleted_at IS NULL AND type != 'work_order' AND type != 'quote')", listOf(doc.id)).isNotEmpty() ->
             "Something was made from ${doc.number}. Delete that first."
         else -> null
@@ -302,6 +328,7 @@ class Documents(private val store: Store, private val today: () -> String) {
         deleteProblem(doc)?.let { error(it) }
         val lines = lines(doc.id)
         lines.forEach { store.delete(it) }
+        tasks(doc.id).forEach { store.delete(it) }
         store.delete(doc)
         if (doc.type == DocType.INVOICE) {
             store.list(Tables.timeEntry, "invoice_id = ?", listOf(doc.id)).forEach { it.invoiceId = null; it.invoiceLineId = null; it.lockedCents = null; store.save(it) }

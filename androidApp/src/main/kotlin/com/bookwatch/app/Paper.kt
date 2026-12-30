@@ -35,12 +35,14 @@ import com.bookwatch.shared.schema.DocType
 import com.bookwatch.shared.schema.Document
 import com.bookwatch.shared.schema.Line
 import com.bookwatch.shared.schema.Party
+import com.bookwatch.shared.schema.Task
+import com.bookwatch.shared.domain.byTask
 import kotlinx.datetime.LocalDate
 import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
 
 /** Draws a quote, work order, invoice or purchase order on US Letter pages. */
-class Paper(private val company: Company, private val doc: Document, private val lines: List<Line>, private val assets: Map<String, Asset>, private val party: Party?, private val paid: Long, private val logo: Bitmap?) {
+class Paper(private val company: Company, private val doc: Document, private val lines: List<Line>, private val assets: Map<String, Asset>, private val party: Party?, private val paid: Long, private val logo: Bitmap?, private val tasks: List<Task> = emptyList()) {
     private val pdf = PdfDocument()
     private var page: PdfDocument.Page? = null
     private var number = 0
@@ -112,7 +114,18 @@ class Paper(private val company: Company, private val doc: Document, private val
             y += 14; c.drawLine(M, y, W - M, y, rule); y += 5
         }
         heads()
-        lines.forEach { l ->
+        val groups = lines.byTask(tasks)
+        groups.forEach { (task, inside) ->
+        // Each task has its name above it and what it comes to.
+        if (groups.any { it.first != null }) {
+            val before = number
+            room(40f)
+            if (number != before) heads()
+            y += 4; block(task?.name ?: "Other", M, 300f, bold)
+            if (priced) block(money(inside.sumOf { it.amountCents }), W - M - 75, 75f, bold, true)
+            y += 14; c.drawLine(M, y, W - M, y, rule); y += 4
+        }
+        inside.forEach { l ->
             val words = listOf(l.description, l.about(assets[l.assetId]?.about(serial = false))).filter { it.isNotEmpty() }.joinToString("\n")
             val h = StaticLayout.Builder.obtain(words, 0, words.length, text, wide.toInt()).build().height
             val before = number
@@ -126,6 +139,7 @@ class Paper(private val company: Company, private val doc: Document, private val
             }
             y += maxOf(block(words, x0, wide), 12f) + 4
             c.drawLine(M, y, W - M, y, rule); y += 4
+        }
         }
         if (priced) {
             val t = totalsOf(lines, doc.taxPercent, doc.discountCents)

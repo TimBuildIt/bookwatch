@@ -40,10 +40,10 @@ class TimerNotifier(private val context: Context, private val core: Core) {
     fun start() {
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Running timer", NotificationManager.IMPORTANCE_LOW).apply { description = "Shows the running timer with Pause and Stop buttons"; setShowBadge(false) })
         core.scope.launch {
-            val running = core.store.watch("time_entry", "time_pause", "document", "party", on = Dispatchers.IO) {
+            val running = core.store.watch("time_entry", "time_pause", "document", "task", "party", on = Dispatchers.IO) {
                 core.time.running()?.let { e ->
                     val order = core.store.get(Tables.document, e.workOrderId)
-                    Running(e, core.time.pauses(e.id), listOfNotNull(core.store.get(Tables.party, e.partyId)?.name, order?.let { "${it.number} ${it.title}".trim() }).joinToString(" · ").ifEmpty { core.store.get(Tables.company, e.companyId)?.name ?: "Working" })
+                    Running(e, core.time.pauses(e.id), listOfNotNull(core.store.get(Tables.party, e.partyId)?.name, order?.let { "${it.number} ${it.title}".trim() }, core.store.get(Tables.task, e.taskId)?.name).joinToString(" · ").ifEmpty { core.store.get(Tables.company, e.companyId)?.name ?: "Working" })
                 }
             }
             combine(running, core.settings.settings.map { it.timerNotification }.distinctUntilChanged()) { r, on -> r.takeIf { on } }.collect { if (it == null) manager.cancel(ID) else show(it) }

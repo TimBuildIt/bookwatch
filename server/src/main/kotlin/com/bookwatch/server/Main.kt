@@ -60,7 +60,7 @@ import kotlinx.serialization.KSerializer
 import org.slf4j.LoggerFactory
 import java.io.File
 
-const val VERSION = "0.6.0"
+const val VERSION = "0.7.0"
 private const val MAX_JSON = 32L * 1024 * 1024
 private val log = LoggerFactory.getLogger("bookwatch")
 
@@ -161,7 +161,7 @@ fun Application.api(s: Server) {
             call.respondBytes(page("index.html"), ContentType.Text.Html)
         }
             get("/{file}") {
-                val type = when (call.parameters["file"]) { "app.js", "pages.js" -> ContentType.Application.JavaScript; "app.css" -> ContentType.Text.CSS; "icon.svg" -> ContentType.Image.SVG; else -> throw Refused(404, "There is no such page.") }
+                val type = com.bookwatch.desk.Pages.type(call.parameters["file"]!!)?.let(ContentType::parse) ?: throw Refused(404, "There is no such page.")
                 call.response.header("X-Content-Type-Options", "nosniff")
                 call.response.header(HttpHeaders.CacheControl, "no-cache")
                 call.respondBytes(page(call.parameters["file"]!!), type)
@@ -259,7 +259,7 @@ fun Application.api(s: Server) {
     }
 }
 
-private fun page(name: String): ByteArray = Server::class.java.getResourceAsStream("/web/$name")!!.use { it.readBytes() }
+private fun page(name: String): ByteArray = com.bookwatch.desk.Pages.read(name)
 
 private suspend fun passOn(call: ApplicationCall, s: Server) {
     val user = withContext(Dispatchers.IO) { s.auth.user(call.token()) }

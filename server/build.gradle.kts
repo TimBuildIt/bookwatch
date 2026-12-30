@@ -12,6 +12,7 @@ application {
 
 dependencies {
     implementation(project(":shared"))
+    implementation(project(":desk"))
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)
     implementation(libs.ktor.server.status.pages)
@@ -42,3 +43,8 @@ tasks.register<JavaExec>("demo") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("com.bookwatch.server.Demo")
 }
+
+// The desktop app's tests sync with a real server too.
+val testClasses by configurations.creating { extendsFrom(configurations.testImplementation.get()); isCanBeConsumed = true; isCanBeResolved = false }
+val testJar by tasks.registering(Jar::class) { archiveClassifier.set("tests"); from(sourceSets.test.get().output) }
+artifacts.add(testClasses.name, testJar)

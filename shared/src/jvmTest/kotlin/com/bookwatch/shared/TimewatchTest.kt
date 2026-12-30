@@ -37,11 +37,29 @@ class TimewatchTest {
         assertEquals("paid" to 7777L, paid.status to paid.totalCents)
         val open = store.get(Tables.timeEntry, entries[2])!!
         assertEquals(null, open.invoiceId)
-        assertEquals("Framing", assertNotNull(store.get(Tables.document, open.workOrderId)).title)
+        assertEquals("House", assertNotNull(store.get(Tables.document, open.workOrderId)).title)
+        assertEquals("Framing", assertNotNull(store.get(Tables.task, open.taskId)).name)
+        assertEquals(0, store.list(Tables.project).size)
         // 1.5 h at $50 and 10 miles at 70 cents.
-        assertEquals(8200, billing.unbilledValue(store.get(Tables.document, task)!!, periods))
+        assertEquals(8200, billing.unbilledValue(store.get(Tables.document, project)!!, periods))
         // Old money doesn't change today's balances, and a second import adds nothing.
         assertEquals(0, books.balances(company).values.sum())
         import.run().let { assertEquals(0, it.customers + it.orders + it.entries + it.invoices) }
+        assertEquals(1, store.list(Tables.task).size)
+    }
+
+    /** A company that got its projects as projects keeps getting them that way, or its time would be split over two work orders. */
+    @Test
+    fun anOlderImportGoesOnTheWayItStarted(): Unit = with(World()) {
+        val (project, task, entry) = List(3) { newId() }
+        store.save(Tables.project.new(company, project) { name = "House" })
+        val file = mapOf(
+            "project" to listOf(mapOf("id" to project, "name" to "House")), "task" to listOf(mapOf("id" to task, "project_id" to project, "name" to "Framing")),
+            "time_entry" to listOf(mapOf("id" to entry, "project_id" to project, "task_id" to task, "start_at" to at(1, 8), "end_at" to at(1, 9), "billing_status" to "unbilled")),
+        )
+        TimewatchImport(store, company, tz) { file[it].orEmpty() }.run()
+        assertEquals("Framing", store.get(Tables.document, store.get(Tables.timeEntry, entry)!!.workOrderId)!!.title)
+        assertEquals(project, store.get(Tables.timeEntry, entry)!!.projectId)
+        assertEquals(0, store.list(Tables.task).size)
     }
 }

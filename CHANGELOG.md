@@ -1,5 +1,19 @@
 # Changes
 
+## 0.7.0
+
+- Work orders can be split into tasks, such as Electrical and Mechanical. Time, materials and purchases go under a task, and the work order shows each task with everything in it and what it comes to
+- An invoice made from a work order with tasks lists them one by one with their totals, also when printed
+- A task can have its own hourly rate, and can be marked as finished
+- Time always goes on a work order now. The customer and project come from the work order. Older time without one stays as it is and can still be changed
+- A new work order or task can be started right from the menu while punching in: type its name and press the plus
+- On the web page, long menus have a search box with a plus to add something new. The blue plus buttons beside them are gone
+- There is a Windows app. It works completely by itself, without a server, and can connect to one or more servers to sync. Mac and Linux come later
+- Save is greyed out on the web page while something that is needed is still empty
+- Bringing in Timewatch turns its projects into work orders and its tasks into tasks
+
+Update the server first, then the app on every phone. An older server doesn't know tasks and refuses them, and an older app doesn't show them.
+
 ## 0.6.0
 
 - Receipts: checks are recognized, and BookWatch works out whether the money came in or went out. When a check is not clear about it, it asks

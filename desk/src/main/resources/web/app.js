@@ -107,6 +107,52 @@ export const day = (iso) => (iso ? new Date(iso + 'T12:00').toLocaleDateString(u
 export const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const clock = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
+/**
+ * A dropdown with a search box at its top, and a plus beside it when something new can be added; what was searched for
+ * becomes the new one's name. It opens in the top layer, so tables and dialogs don't cut it off.
+ */
+function picker(f, row, set) {
+  let list = [], at = -1;
+  const none = ['', f.none || '—'];
+  const read = () => { list = f.options(row).map(([v, t, g]) => [String(v), t, g]); const now = row[f.k]; if (now && !list.some(([v]) => v === String(now))) list.push([String(now), (f.was && f.was(now)) || 'No longer listed']); };
+  const name = () => { const on = list.find(([v]) => v === String(row[f.k] ?? '')); show.textContent = on ? on[1] : none[1]; box.title = on ? on[1] : ''; box.classList.toggle('none', !on); box.setCustomValidity(f.need && !on ? 'Pick one' : ''); };
+  const show = el('span');
+  const box = el('button.pickbox', { type: 'button', 'aria-label': f.label, 'aria-haspopup': 'listbox', onclick: () => { if (drop.matches(':popover-open')) drop.hidePopover(); else open(); }, onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); open(); } } }, show);
+  const find = el('input', { type: 'search', placeholder: f.add ? 'Search or add' : 'Search', 'aria-label': 'Search', oninput: (e) => { e.stopPropagation(); at = find.value ? 0 : -1; fill(); }, onkeydown: (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = opts.querySelectorAll('button').length; at = n ? (at + (e.key === 'ArrowDown' ? 1 : -1) + n) % n : -1; mark(); }
+    else if (e.key === 'Enter') { e.preventDefault(); opts.querySelectorAll('button')[Math.max(at, 0)]?.click(); }
+  } });
+  const choose = (v) => { drop.hidePopover(); set(v === '' ? null : f.number ? Number(v) : v); name(); box.focus(); };
+  const make = async () => { const typed = find.value.trim(); drop.hidePopover(); try { const r = await f.add(typed, row); if (r?.id) { read(); choose_(r.id); } } catch (e) { say(e.message); } };
+  const choose_ = (id) => { set(id); read(); name(); };
+  const opts = el('div.options', { role: 'listbox' });
+  const mark = () => opts.querySelectorAll('button').forEach((b, i) => { b.classList.toggle('at', i === at); if (i === at) b.scrollIntoView({ block: 'nearest' }); });
+  function fill() {
+    const words = find.value.toLowerCase().split(/\s+/).filter(Boolean), hits = list.filter(([, t, g]) => words.every((w) => `${t} ${g || ''}`.toLowerCase().includes(w))), out = []; let group;
+    const one = ([v, t]) => el('button' + (v === String(row[f.k] ?? '') ? '.on' : ''), { type: 'button', role: 'option', 'aria-selected': v === String(row[f.k] ?? ''), textContent: t, onclick: () => choose(v) });
+    if (!words.length && !f.need) out.push(one(none));
+    hits.slice(0, 200).forEach((o) => { if (o[2] !== group) { group = o[2]; if (group) out.push(el('div.group', { textContent: group })); } out.push(one(o)); });
+    if (hits.length > 200) out.push(el('div.group', { textContent: `${hits.length - 200} more. Type to find them.` }));
+    if (words.length && f.add) out.push(el('button.new', { type: 'button', textContent: `+ Add “${find.value.trim()}”`, onclick: make }));
+    else if (!out.length) out.push(el('div.group', { textContent: 'Nothing matches.' }));
+    opts.replaceChildren(...out); mark();
+  }
+  const drop = el('div.drop.picker', { popover: 'auto', onclick: (e) => e.stopPropagation() }, el('div.with', {}, find, f.add ? el('button.plain', { type: 'button', textContent: '+', title: 'Add a new one', 'aria-label': 'Add a new one', onclick: make }) : null), opts);
+  function open() {
+    if (box.disabled) return;
+    read(); find.value = ''; at = -1; fill(); drop.showPopover();
+    const r = box.getBoundingClientRect(), w = Math.min(Math.max(r.width, 260), innerWidth - 16), below = innerHeight - r.bottom - 10, up = below < 240 && r.top > below;
+    opts.style.maxHeight = Math.max(120, Math.min(320, (up ? r.top - 10 : below) - 60)) + 'px';
+    Object.assign(drop.style, { width: w + 'px', left: Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px', top: up ? 'auto' : r.bottom + 2 + 'px', bottom: up ? innerHeight - r.top + 2 + 'px' : 'auto' });
+    find.focus();
+  }
+  // It stays where it opened, so it closes when the page moves under it.
+  const away = (e) => { if (!drop.contains(e.target)) drop.hidePopover(); };
+  drop.addEventListener('toggle', (e) => { box.classList.toggle('open', e.newState === 'open'); if (e.newState === 'open') addEventListener('scroll', away, true); else removeEventListener('scroll', away, true); });
+  read(); name();
+  return [box, drop];
+}
+
 // ---- Forms. A field is { k: column, label, type, options, add }. Values go straight into the row object.
 const UNITS = { money: 2, price: 4, qty: 3, percent: 3, tenths: 1 };
 export function field(f, row, changed = () => {}) {
@@ -116,6 +162,11 @@ export function field(f, row, changed = () => {}) {
     input = el('input', { type: 'checkbox', checked: !!row[f.k], onchange: () => set(input.checked ? 1 : 0) });
     return el('label.f.check' + (f.wide ? '.wide' : ''), {}, input, f.label);
   }
+  // Longer lists, and those that can grow, are searched.
+  if (f.type === 'pick' && (f.add || f.options(row).length > 7)) {
+    const both = picker(f, row, set);
+    return f.bare ? el('div.f.bare', {}, both) : el('div.f' + (f.wide ? '.wide' : ''), {}, f.label, both);
+  }
   if (f.type === 'area') input = el('textarea', { value: row[f.k] || '', oninput: () => set(input.value) });
   else if (f.type === 'date') input = el('input', { type: 'date', value: row[f.k] || '', onchange: () => set(input.value || null) });
   else if (f.type === 'moment') {
@@ -124,7 +175,7 @@ export function field(f, row, changed = () => {}) {
   } else if (f.type === 'select' || f.type === 'pick') {
     const fill = () => {
       const groups = new Map(), o = [];
-      f.options().forEach(([v, t, g]) => { const one = el('option', { value: v, textContent: t }); if (!g) o.push(one); else { if (!groups.has(g)) { groups.set(g, el('optgroup', { label: g })); o.push(groups.get(g)); } groups.get(g).append(one); } });
+      f.options(row).forEach(([v, t, g]) => { const one = el('option', { value: v, textContent: t }); if (!g) o.push(one); else { if (!groups.has(g)) { groups.set(g, el('optgroup', { label: g })); o.push(groups.get(g)); } groups.get(g).append(one); } });
       if (f.type === 'pick') o.unshift(el('option', { value: '', textContent: f.none || '—' }));
       input.replaceChildren(...o); input.value = row[f.k] ?? '';
       // A finished or archived choice isn't offered any more, but what is chosen stays visible.
@@ -132,12 +183,6 @@ export function field(f, row, changed = () => {}) {
     };
     input = el('select', { onchange: () => set(input.value === '' ? null : f.number ? Number(input.value) : input.value) });
     fill();
-    if (f.add) {
-      const plus = el('button', { type: 'button', textContent: '+', title: 'Add new', onclick: async () => { const r = await f.add(); if (r) { row[f.k] = r.id; fill(); changed(f.k); } } });
-      input.setAttribute('aria-label', f.label);
-      if (f.bare) return el('div.with', {}, input, plus);
-      return el('label.f' + (f.wide ? '.wide' : ''), {}, f.label, el('div.with', {}, input, plus));
-    }
   } else if (UNITS[f.type]) {
     const digits = UNITS[f.type];
     const show = () => (row[f.k] || f.zero ? decimal(row[f.k] || 0, digits, f.type === 'money' || f.type === 'price' ? 2 : 0) : '');
@@ -148,7 +193,17 @@ export function field(f, row, changed = () => {}) {
   if (f.bare) { input.setAttribute('aria-label', f.label); return input; }
   return el('label.f' + (f.wide ? '.wide' : ''), {}, f.label, input);
 }
-export const fields = (list, row, changed) => el('div.grid', {}, list.filter(Boolean).map((f) => field(f, row, changed)));
+/** A field with [when] only shows while that is true for what is filled in; one with [after] starts over when that other field changes. */
+export function fields(list, row, changed = () => {}) {
+  const make = (f) => field(f, row, (k) => {
+    all.forEach((x) => { if (x[0].after !== k) return; row[x[0].k] = null; const e = make(x[0]); x[1].replaceWith(e); x[1] = e; });
+    look(); changed(k);
+  });
+  const look = () => all.forEach(([f, e]) => { if (f.when) e.hidden = !f.when(row); });
+  const all = list.filter(Boolean).map((f) => [f, make(f)]);
+  look();
+  return el('div.grid', {}, all.map(([, e]) => e));
+}
 
 /** Fills in the choices of pickers that only name their table. */
 async function withChoices(list, row) {
@@ -165,10 +220,13 @@ export async function dialog(title, given, row, { save, remove, extra, label = '
   return new Promise((done) => {
     const ok = el('button.go', { textContent: label });
     const more = el('div');
-    const form = el('form', {}, el('h2', { textContent: title }), fields(list, row, (k) => { if (extra) more.replaceChildren(...[extra(row, k)].flat().filter(Boolean)); }), more,
+    // Nothing happens on a button that can't work yet, so it is greyed out instead.
+    const ready = () => { ok.disabled = list.some((f) => f && f.need && (!f.when || f.when(row)) && (row[f.k] === null || row[f.k] === undefined || row[f.k] === '' || UNITS[f.type] && !f.zero && !row[f.k])); };
+    const form = el('form', {}, el('h2', { textContent: title }), fields(list, row, (k) => { ready(); if (extra) more.replaceChildren(...[extra(row, k)].flat().filter(Boolean)); }), more,
       el('div.row', {}, remove ? el('button.danger.left', { type: 'button', textContent: 'Delete', onclick: async () => { if (!confirm('Delete this?')) return; try { await remove(); end(true); } catch (e) { say(e.message); } } }) : null,
         el('button.plain', { type: 'button', textContent: 'Cancel', onclick: () => end(null) }), ok));
     if (extra) more.replaceChildren(...[extra(row)].flat().filter(Boolean));
+    ready();
     const box = el('dialog', { oncancel: () => end(null) }, form);
     const end = (v) => { box.close(); box.remove(); done(v); };
     form.addEventListener('submit', async (e) => {

@@ -154,8 +154,8 @@ class RunningNow(val entry: TimeEntry, val paused: Boolean, val offBefore: Long,
 }
 fun runningNow(c: Core): RunningNow? = c.time.running()?.let { e ->
     val p = c.time.pauses(e.id); val open = p.firstOrNull { it.endAt == null }
-    val d = c.store.get(Tables.document, e.workOrderId); val party = c.store.get(Tables.party, d?.partyId ?: e.partyId)?.name; val firm = c.store.get(Tables.company, e.companyId)?.name
-    RunningNow(e, open != null, p.sumOf { (it.endAt ?: it.startAt) - it.startAt } + e.breakMinutes * 60_000, open?.startAt, listOfNotNull(title(d, party) ?: party, firm).joinToString(" · "), d?.title?.ifBlank { null } ?: party ?: e.note.ifBlank { null } ?: firm.orEmpty())
+    val d = c.store.get(Tables.document, e.workOrderId); val task = c.store.get(Tables.task, e.taskId)?.name; val party = c.store.get(Tables.party, d?.partyId ?: e.partyId)?.name; val firm = c.store.get(Tables.company, e.companyId)?.name
+    RunningNow(e, open != null, p.sumOf { (it.endAt ?: it.startAt) - it.startAt } + e.breakMinutes * 60_000, open?.startAt, listOfNotNull(title(d, party) ?: party, task, firm).joinToString(" · "), d?.title?.ifBlank { null }?.let { listOfNotNull(task, it).joinToString(", ") } ?: party ?: e.note.ifBlank { null } ?: firm.orEmpty())
 }
 
 @Composable
@@ -287,22 +287,20 @@ private fun SwipeTotals(kind: PeriodKind, modifier: Modifier) {
     }
 }
 
-fun punchIn(nav: Nav, order: String? = null, company: String? = null) {
-    if (company != null) nav.open { PunchIn(company, order) } else nav.forCompany(Area.Time, own = true) { c -> nav.open { PunchIn(c, null) } }
+fun punchIn(nav: Nav, order: String? = null, company: String? = null, task: String? = null) {
+    if (company != null) nav.open { PunchIn(company, order, task) } else nav.forCompany(Area.Time, own = true) { c -> nav.open { PunchIn(c, null, null) } }
 }
 
 @Composable
-private fun PunchIn(company: String, order: String?) {
+private fun PunchIn(company: String, order: String?, task: String?) {
     val core = LocalCore.current; val nav = LocalNav.current; val form = rememberForm(); val activity = LocalContext.current as? MainActivity
     val k = rememberChoices(company) ?: return
-    val e = remember { Tables.timeEntry.new(company) { startAt = System.currentTimeMillis(); workOrderId = order; partyId = k.orders.firstOrNull { it.id == order }?.partyId } }
-    val contacts = mayAdd(company, Area.Contacts)
-    FormPage("Punch in", form, saveLabel = "Start", onSave = {
-        core.act({ nav.back(); if (core.settings.now.timerNotification) activity?.wantNotifications() }) { core.time.punchIn(company, e.partyId, e.workOrderId, e.projectId, e.startAt.coerceAtMost(System.currentTimeMillis())) }
+    val e = remember { Tables.timeEntry.new(company) { startAt = System.currentTimeMillis(); workOrderId = order; taskId = task } }
+    form.changes
+    FormPage("Punch in", form, saveLabel = "Start", ready = e.workOrderId != null, onSave = {
+        core.act({ nav.back(); if (core.settings.now.timerNotification) activity?.wantNotifications() }) { core.time.punchIn(company, e.workOrderId, e.taskId, e.startAt.coerceAtMost(System.currentTimeMillis())) }
     }) {
-        form.Pick("Work order", k.orderOptions, e::workOrderId, none = "No work order", onChange = { id -> k.orders.firstOrNull { it.id == id }?.let { e.partyId = it.partyId } })
-        form.Pick("Customer", k.customers, e::partyId, was = k.was(Tables.party, e.partyId), onAdd = if (contacts) ({ e.partyId = k.addParty(it) }) else null, onChange = { e.workOrderId = null })
-        form.changes
+        form.OrderAndTask(k, e::workOrderId, e::taskId, none = null)
         TimeBox("Started at", local(e.startAt).time, { t ->
             val today = local(System.currentTimeMillis()).date
             val at = today.atTime(t).toInstant(zone).toEpochMilliseconds()
@@ -310,6 +308,6 @@ private fun PunchIn(company: String, order: String?) {
             e.startAt = if (at > System.currentTimeMillis() + 60_000) today.minus(1, DateTimeUnit.DAY).atTime(t).toInstant(zone).toEpochMilliseconds() else at
             form.touched()
         }, Modifier.fillMaxWidth())
-        if (k.orders.isEmpty()) Note("Punching in on a work order puts the hours on its invoice by themselves.", Modifier.padding(top = 8.dp))
+        if (k.orders.isEmpty()) Note(if (k.mayOrder) "Time always goes on a work order. Type a name above to start one." else "Time always goes on a work order, and there is none open. Ask whoever is in charge to make one.", Modifier.padding(top = 8.dp))
     }
 }

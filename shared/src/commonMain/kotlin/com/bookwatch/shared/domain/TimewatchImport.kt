@@ -13,7 +13,8 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 
 /**
- * Brings a Timewatch export into one company here: clients become customers, tasks become work orders, and entries,
+ * Brings a Timewatch export into one company here: clients become customers, projects become work orders with their
+ * tasks inside (a company that got them the older way, as projects with work orders, keeps getting them so), and entries,
  * rates, invoices and payments come along with their amounts as they were. Rows keep their ids, so importing the same
  * file again adds only what is new. [rows] reads a table of the export; a table it doesn't have is empty.
  */
@@ -50,7 +51,8 @@ class TimewatchImport(private val store: Store, private val company: String, pri
             })
         }
         val projects = rows("project").associateBy { it.str("id") }
-        projects.values.filter { isNew(Tables.project, it.str("id")) }.forEach { r ->
+        val older = projects.keys.any { store.get(Tables.project, it) != null }
+        if (older) projects.values.filter { isNew(Tables.project, it.str("id")) }.forEach { r ->
             store.save(Tables.project.new(company, r.str("id")!!) {
                 name = r.str("name").orEmpty(); partyId = r.str("client_id"); archived = r.on("archived") || r.num("deleted_at") != null
                 status = if (archived) "closed" else "active"
@@ -58,7 +60,25 @@ class TimewatchImport(private val store: Store, private val company: String, pri
         }
         val times = live("time_entry")
         val firstUse = times.groupBy { it.str("task_id") }.mapValues { (_, l) -> l.minOf { it.num("start_at")!! } }
-        rows("task").filter { isNew(Tables.document, it.str("id")) && (it.num("deleted_at") == null || it.str("id") in firstUse) }.forEach { r ->
+        val inside = if (older) emptyList() else rows("task").filter { it.str("project_id") in projects }
+        if (!older) projects.values.filter { p -> isNew(Tables.document, p.str("id")) && (p.num("deleted_at") == null || times.any { it.str("project_id") == p.str("id") }) }.forEach { r ->
+            orders++
+            store.save(Tables.document.new(company, r.str("id")!!) {
+                type = DocType.WORK_ORDER
+                number = Documents(store) { todayIso(zone) }.nextNumber(company, DocType.WORK_ORDER)
+                title = r.str("name").orEmpty(); partyId = r.str("client_id"); rateId = r.str("default_rate_id")
+                date = day(times.filter { it.str("project_id") == id }.minOfOrNull { it.num("start_at")!! } ?: r.num("created_at") ?: 0)
+                status = if (r.on("archived") || r.num("deleted_at") != null) "done" else "open"
+            })
+        }
+        inside.filter { isNew(Tables.task, it.str("id")) && (it.num("deleted_at") == null || it.str("id") in firstUse) && store.get(Tables.document, it.str("project_id")) != null }.forEachIndexed { i, r ->
+            store.save(Tables.task.new(company, r.str("id")!!) {
+                documentId = r.str("project_id")!!; name = r.str("name").orEmpty(); position = i.toLong(); rateId = r.str("default_rate_id")
+                done = r.on("archived") || r.num("deleted_at") != null
+            })
+        }
+        val nested = inside.map { it.str("id") }.toSet()
+        rows("task").filter { it.str("id") !in nested && isNew(Tables.document, it.str("id")) && (it.num("deleted_at") == null || it.str("id") in firstUse) }.forEach { r ->
             orders++
             val project = projects[r.str("project_id")]
             store.save(Tables.document.new(company, r.str("id")!!) {
@@ -129,7 +149,9 @@ class TimewatchImport(private val store: Store, private val company: String, pri
             val id = r.str("id")!!
             store.save(Tables.timeEntry.new(company, id) {
                 memberId = me; startAt = r.num("start_at")!!; endAt = r.num("end_at") ?: startAt; note = r.str("note").orEmpty(); breakMinutes = r.num("break_minutes") ?: 0
-                partyId = r.str("client_id"); projectId = r.str("project_id"); workOrderId = r.str("task_id")
+                partyId = r.str("client_id")
+                if (older) { projectId = r.str("project_id"); workOrderId = r.str("task_id") }
+                else if (r.str("task_id") in nested || r.str("task_id") == null) { workOrderId = r.str("project_id"); taskId = r.str("task_id") } else workOrderId = r.str("task_id")
                 rateId = r.str("rate_id"); rateCents = r.num("hourly_rate_cents")
                 overtimeDailyMinutes = r.num("overtime_daily_minutes"); overtimeWeeklyMinutes = r.num("overtime_weekly_minutes"); overtimePercent = r.num("overtime_percent")
                 mileageTenths = r.num("mileage_tenths") ?: 0; mileagePrice = (r.num("mills_per_mile") ?: 0) * 10

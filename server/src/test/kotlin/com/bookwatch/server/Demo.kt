@@ -68,12 +68,14 @@ object Demo : Bench() {
             p.documents.save(d, listOf(Tables.line.new(c) { kind = "item"; itemId = stud.id; description = "Stud, 2x4x8"; qty = 24_000; unit = "ea"; unitPrice = 34_800; markupPercent = 25_000; taxable = true; recalculate() }, Tables.line.new(c) { description = "Disposal"; unitPrice = 750_000; recalculate() }))
         }
         val jobs = listOf(order(acme.id, "Conference room walls", project.id), order(garcia.id, "Kitchen shelves"), order(hill.id, "Repair gym doors"))
+        val parts = listOf("Electrical", "Mechanical").map { p.documents.addTask(jobs[0], it) }
+        p.documents.lines(jobs[0].id).first().let { l -> l.taskId = parts[0].id; s.save(l) }
         for (back in 1..60) {
             val d = addDays(today, -back)
             if (LocalDate.parse(d).dayOfWeek.ordinal >= 5) continue
             val e = Tables.timeEntry.new(c) { memberId = s.link(c)!!.memberId; startAt = at(d, 8); endAt = at(d, 12 + back % 5, 30); note = listOf("Framing", "Drywall", "Trim", "Painting")[back % 4] }
             val job = jobs[(back / 7) % 3]
-            p.time.assign(e, job.partyId, job.id, job.projectId); p.time.save(e)
+            p.time.assign(e, job.partyId, job.id, job.projectId, taskId = parts.getOrNull(back % 3)?.id); p.time.save(e)
         }
         val billing = Billing(s, p.documents, p.time)
         val draft = billing.draft(c, null, listOf(jobs[1]), null, LaborLines.PerDay, 0, Periods(TimeZone.currentSystemDefault()))

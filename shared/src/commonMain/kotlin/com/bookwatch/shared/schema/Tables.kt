@@ -142,6 +142,17 @@ class Document(t: TableDef<Document>) : Entity(t) {
     var taxCents by number()
 }
 
+/** A part of a work order, such as Electrical or Mechanical. Time, lines and purchases can be put under one. */
+class Task(t: TableDef<Task>) : Entity(t) {
+    var documentId by text()
+    var position by number()
+    var name by text()
+    var notes by text()
+    var done by flag()
+    /** For work that is charged differently from the rest of the work order. */
+    var rateId by optText()
+}
+
 object LineKind {
     const val LABOR = "labor"
     const val ITEM = "item"
@@ -177,6 +188,8 @@ class Line(t: TableDef<Line>) : Entity(t) {
     var assetId by optText()
     var meter by optNumber()
     var meterUnit by text("mi")
+    /** The part of the work order it belongs to; an invoice line keeps it, to show the same parts. A deleted one counts as none. */
+    var taskId by optText()
 }
 
 /** Time worked. No end means the timer is running. */
@@ -187,7 +200,9 @@ class TimeEntry(t: TableDef<TimeEntry>) : Entity(t) {
     var note by text()
     var breakMinutes by number()
     var partyId by optText()
+    /** Always set on new time, see [com.bookwatch.shared.domain.TimeBook.problem]; older and mirrored time can lack it. */
     var workOrderId by optText()
+    var taskId by optText()
     var projectId by optText()
     var billable by flag(true)
     var rateId by optText()
@@ -261,6 +276,7 @@ class Txn(t: TableDef<Txn>) : Entity(t) {
     var documentId by optText()
     var projectId by optText()
     var workOrderId by optText()
+    var taskId by optText()
     var assetId by optText()
     /** To be charged on to the customer of [workOrderId]. */
     var billable by flag()
@@ -414,6 +430,7 @@ class Receipt(t: TableDef<Receipt>) : Entity(t) {
     var accountId by optText()
     var projectId by optText()
     var workOrderId by optText()
+    var taskId by optText()
     var assetId by optText()
     var memo by text()
     /** The lines found on it, as JSON ([com.bookwatch.shared.domain.ReceiptLine]). */
@@ -462,6 +479,7 @@ object Tables {
     val taxRate = TableDef("tax_rate", ::TaxRate)
     val project = TableDef("project", ::Project)
     val document = TableDef("document", ::Document)
+    val task = TableDef("task", ::Task)
     val line = TableDef("line", ::Line)
     val timeEntry = TableDef("time_entry", ::TimeEntry)
     val timePause = TableDef("time_pause", ::TimePause)
@@ -483,13 +501,14 @@ object Tables {
     /** Parents before the rows that point at them: this is the order changes are sent in, and the server checks each against its parent. */
     val all: List<TableDef<*>> = listOf(
         company, member, rate, taxRate, category, moneyAccount, party, project, item, itemVendor, stockMove, asset,
-        document, line, timeEntry, timePause, txn, txnSplit, servicePlan, assetEvent, receipt, attachment, conflict,
+        document, task, line, timeEntry, timePause, txn, txnSplit, servicePlan, assetEvent, receipt, attachment, conflict,
     )
     private val byName = all.associateBy { it.name }
     fun byName(name: String): TableDef<*>? = byName[name]
 
     /** Columns looked up often enough to need an index. */
     val indexed: Map<String, List<String>> = mapOf(
+        "task" to listOf("document_id"),
         "line" to listOf("document_id", "source_line_id", "asset_id"),
         "time_entry" to listOf("start_at", "work_order_id", "invoice_id"),
         "time_pause" to listOf("entry_id"),

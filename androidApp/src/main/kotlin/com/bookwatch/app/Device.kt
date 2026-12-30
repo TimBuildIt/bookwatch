@@ -16,9 +16,10 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** This phone's id and its logins. They are encrypted with a key that can't leave the phone, and never backed up. */
-class Device(context: Context) {
+class Device(context: Context) : com.bookwatch.shared.sync.DeviceKeys {
     private val prefs = context.getSharedPreferences("device", Context.MODE_PRIVATE)
-    val id: String = prefs.getString("id", null) ?: newId().also { prefs.edit().putString("id", it).commit() }
+    override val name get() = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".take(60)
+    override val id: String = prefs.getString("id", null) ?: newId().also { prefs.edit().putString("id", it).commit() }
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -28,7 +29,7 @@ class Device(context: Context) {
         }.generateKey()
     }
 
-    fun token(connection: String): String? = prefs.getString("t:$connection", null)?.let { saved ->
+    override fun token(connection: String): String? = prefs.getString("t:$connection", null)?.let { saved ->
         // A key lost with a system reset means signing in again, nothing worse.
         runCatching {
             val b = Base64.decode(saved, Base64.NO_WRAP)
@@ -36,12 +37,12 @@ class Device(context: Context) {
         }.getOrNull()
     }
 
-    fun saveToken(connection: String, token: String) {
+    override fun saveToken(connection: String, token: String) {
         val c = Cipher.getInstance(AES).apply { init(Cipher.ENCRYPT_MODE, key()) }
         prefs.edit().putString("t:$connection", Base64.encodeToString(c.iv + c.doFinal(token.encodeToByteArray()), Base64.NO_WRAP)).commit()
     }
 
-    fun forget(connection: String) { prefs.edit().remove("t:$connection").commit() }
+    override fun forget(connection: String) { prefs.edit().remove("t:$connection").commit() }
 
     private companion object { const val KEY = "bookwatch-logins"; const val AES = "AES/GCM/NoPadding" }
 }

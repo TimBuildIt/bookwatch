@@ -2,7 +2,7 @@
 
 ```
 Android app ── its own SQLite ─┐
-Android app ── its own SQLite ─┼── REST /api/v1 ── server ── PostgreSQL
+Windows app ── its own SQLite ─┼── REST /api/v1 ── server ── PostgreSQL
 Web page ──── server keeps a ──┘                    ├── files folder (pictures, PDFs)
               SQLite per person                     ├── inbox folder (receipts)
                                                     └── linked servers of other companies
@@ -54,6 +54,17 @@ Companies that only live on a phone have no history.
 **The web page is a client like the phone.** The server keeps a small SQLite store for each person who is signed in to it
 and runs the same shared code on it. Web and app can't calculate differently, and permissions apply to it the same way.
 
+**The desktop app is the web page in a window of its own.** It runs `desk/` on this computer, for this window only (a key
+made at each start keeps other programs out), on its own SQLite database, and syncs like a phone. One page to maintain,
+and nothing in it needs a server. The browser inside is Chromium (JCEF), packed with the app.
+
+**A work order is split by `task`.** Time, lines, purchases and receipts point at a task of their work order. What a task
+comes to is worked out (`Billing.tasks`). Time must have a work order; `TimeBook.problem` is the one place that says so,
+with the exceptions for older and imported time.
+
+**New tables and columns are fetched afterwards.** An app that didn't know a column skipped it. When an update adds one to
+the database on a device, that device asks the server for everything again, once.
+
 **Servers can be linked.** A login on another company's server is saved, encrypted, on your own. Requests for that company
 are passed on to it. Its data isn't copied into your database, and its server still decides what you may see.
 
@@ -75,5 +86,6 @@ the server does it for people who may not change contacts.
 
 ## Not there yet
 
-- iOS and desktop apps. `shared/` has no Android code in it, so they can be added. Computers use the web page.
+- Mac and Linux: the desktop app is written to run there, but signing in isn't kept yet and nothing packs it for them.
+- iOS. `shared/` has no Android code in it, so it can be added.
 - Matching bank statements, tax forms, payroll.

@@ -6,5 +6,6 @@
 !CHANGELOG.md
 !gradle
 !shared
+!desk
 !server
 **/build

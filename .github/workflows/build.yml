@@ -33,6 +33,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: sh gradlew :androidApp:assembleDebug
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew.bat :desktop:test :desktop:windowsInstaller
+      # The setup file to attach to a release.
+      - uses: actions/upload-artifact@v5
+        with: { name: BookWatch-Windows, path: "desktop/build/package/exe/*.exe", if-no-files-found: error, retention-days: 14 }
+
   container:
     needs: test
     runs-on: ubuntu-latest

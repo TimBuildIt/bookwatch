@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
-class Refused(val status: Int, message: String) : Exception(message)
+typealias Refused = com.bookwatch.desk.Refused
 
 class User(val id: String, val username: String, val name: String, val admin: Boolean, val device: String)
 

@@ -30,8 +30,10 @@ class TimeAndStoreTest {
 
     @Test
     fun punchingInAndOutWithABreak(): Unit = with(w) {
-        time.punchIn(company, customer.id, null, at = at(28, 8))
-        assertFailsWith<BookException> { time.punchIn(company, null, null) }
+        val job = order("Shed")
+        assertFailsWith<BookException> { time.punchIn(company, null) }
+        time.punchIn(company, job.id, at = at(28, 8))
+        assertFailsWith<BookException> { time.punchIn(company, job.id) }
         clock = at(28, 10); time.pauseOrResume()
         clock = at(28, 11); time.pauseOrResume()
         clock = at(28, 12); time.punchOut()
@@ -39,7 +41,7 @@ class TimeAndStoreTest {
         val sheet = time.timesheet(listOf(company), LocalDate(2026, 12, 28), LocalDate(2026, 12, 29), periods)
         assertEquals(3.hours, sheet.worked(LocalDate(2026, 12, 28), LocalDate(2026, 12, 29)))
         // Punching out while on a break ends the entry where the break began.
-        time.punchIn(company, null, null, at = at(28, 12))
+        time.punchIn(company, job.id, at = at(28, 12))
         clock = at(28, 13); time.pauseOrResume()
         clock = at(28, 15)
         assertEquals(at(28, 13), time.punchOut().endAt)
@@ -49,7 +51,7 @@ class TimeAndStoreTest {
     fun timeForAnotherCompanyIsAlsoKeptInMyOwn(): Unit = with(w) {
         val boss = store.createLocalCompany("Big Builder", "Me", false).id
         store.saveLink(store.link(boss)!!.copy(mirrorTo = company))
-        time.punchIn(boss, null, null, at = at(28, 8))
+        time.punchIn(boss, order("Hall", boss, null).id, at = at(28, 8))
         assertEquals(0, store.of(Tables.timeEntry, listOf(company)).size)
         val e = time.punchOut()
         val copy = store.of(Tables.timeEntry, listOf(company)).single()

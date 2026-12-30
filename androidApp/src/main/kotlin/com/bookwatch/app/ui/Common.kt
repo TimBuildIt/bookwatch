@@ -27,9 +27,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.bookwatch.app.Core
+import com.bookwatch.app.ui.kit.Form
 import com.bookwatch.app.ui.kit.LocalCore
+import com.bookwatch.app.ui.kit.Pick
 import com.bookwatch.app.ui.kit.Note
 import com.bookwatch.app.ui.kit.PickerOption
+import com.bookwatch.shared.domain.Documents
 import com.bookwatch.shared.domain.Units
 import com.bookwatch.shared.domain.label
 import com.bookwatch.shared.access.Area
@@ -43,8 +46,12 @@ import com.bookwatch.shared.schema.Item
 import com.bookwatch.shared.schema.Party
 import com.bookwatch.shared.schema.TableDef
 import com.bookwatch.shared.schema.Tables
+import com.bookwatch.shared.schema.Task
 import com.bookwatch.shared.schema.TaxRate
 import com.bookwatch.shared.store.Store
+import com.bookwatch.shared.store.link
+import androidx.compose.runtime.remember
+import kotlin.reflect.KMutableProperty0
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,7 +90,7 @@ fun clock(ms: Long) = Fmt.time(local(ms).time)
 fun title(d: Document?, party: String? = null) = d?.label(party)
 
 /** What the pickers of a form offer: this company's own things, without archived ones. */
-class Choices(private val store: Store, val company: String) {
+class Choices(private val store: Store, val company: String, private val documents: Documents) {
     private fun <E : Entity> live(t: TableDef<E>) = store.of(t, listOf(company)).filter { it.values["archived"] != 1L }
     var parties: List<Party> = live(Tables.party).sortedBy { it.name.lowercase() }
     /** Everyone can be picked for everything; those who already are a customer (or supplier) come first. */
@@ -91,8 +98,14 @@ class Choices(private val store: Store, val company: String) {
     val suppliers get() = parties.sortedBy { !it.isSupplier }.map { PickerOption(it.id, it.name) }
     fun name(party: String?) = parties.firstOrNull { it.id == party }?.name ?: was(Tables.party, party)
     val anyone get() = parties.map { PickerOption(it.id, it.name) }
-    val orders: List<Document> = store.of(Tables.document, listOf(company), "type = '${DocType.WORK_ORDER}' AND status NOT IN ('invoiced', 'cancelled', 'done')", order = "number DESC")
-    val orderOptions = orders.map { o -> PickerOption(o.id, o.label(store.get(Tables.party, o.partyId)?.name)) }
+    var orders: List<Document> = store.of(Tables.document, listOf(company), "type = '${DocType.WORK_ORDER}' AND status NOT IN ('invoiced', 'cancelled', 'done')", order = "number DESC")
+    val orderOptions get() = orders.map { o -> PickerOption(o.id, o.label(name(o.partyId))) }
+    /** Whether this person may start work orders and split them into tasks. */
+    val mayOrder = store.link(company)?.accessRules()?.edit(Area.Work) == true
+    private var tasks: List<Task> = store.of(Tables.task, listOf(company)).sortedBy { it.position }
+    fun tasksOf(order: String?, but: String? = null) = tasks.filter { it.documentId == order && (!it.done || it.id == but) }.map { PickerOption(it.id, it.name) }
+    /** Work orders started from a picker here: they may still need a customer. */
+    val started = mutableListOf<Document>()
     var projects = named(Tables.project)
     val accounts = named(Tables.moneyAccount)
     var categories = live(Tables.category).sortedBy { it.name.lowercase() }
@@ -120,12 +133,29 @@ class Choices(private val store: Store, val company: String) {
     fun addAsset(name: String, owner: String?): String = Tables.asset.new(company) { this.name = name.trim(); partyId = owner; meterUnit = Units.of(own).distance }.let { store.save(it); assets = assets + it; it.id }
     fun addItem(name: String, part: String, cost: Long): String = Tables.item.new(company) { this.name = name.trim(); partNumber = part; costPrice = cost; unit = "ea" }.let { store.save(it); items = items + it; it.id }
     fun addParty(name: String): String = Tables.party.new(company) { this.name = name.trim() }.let { store.save(it); parties = parties + it; it.id }
+    fun addOrder(title: String): String = documents.new(company, DocType.WORK_ORDER) { this.title = title.trim() }.let { documents.save(it, emptyList()); orders = listOf(it) + orders; started += it; it.id }
+    fun setCustomer(order: Document, party: String?) { order.partyId = party; documents.setTax(order, documents.usualTax(company, party)); documents.save(order, emptyList()) }
+    fun addTask(order: String, name: String): String = documents.addTask(store.get(Tables.document, order)!!, name).also { t -> if (tasks.none { it.id == t.id }) tasks = tasks + t }.id
     fun addProject(name: String, party: String?): String = Tables.project.new(company) { this.name = name.trim(); partyId = party }.let { store.save(it); projects = projects + PickerOption(it.id, it.name); it.id }
     fun addCategory(name: String, income: Boolean): String = Tables.category.new(company) { this.name = name.trim(); this.income = income }.let { store.save(it); categories = categories + it; it.id }
 }
 
 @Composable
-fun rememberChoices(company: String): Choices? = once(company) { Choices(it.store, company) }
+fun rememberChoices(company: String): Choices? = once(company) { Choices(it.store, company, it.documents) }
+
+/** The work order and the task on it. Both can be started from the picker by typing a new name. */
+@Composable
+fun Form.OrderAndTask(k: Choices, order: KMutableProperty0<String?>, task: KMutableProperty0<String?>, none: String? = "None", onChange: (Document?) -> Unit = {}) {
+    val core = LocalCore.current
+    changes
+    fun picked(id: String?) { task.set(null); onChange(k.orders.firstOrNull { it.id == id }) }
+    Pick("Work order", k.orderOptions, order, none = none, was = k.was(Tables.document, order.get()), onAdd = if (k.mayOrder) ({ name -> runCatching { k.addOrder(name) }.onSuccess { order.set(it); picked(it) }.onFailure { core.say(Core.friendly(it)) } }) else null, onChange = ::picked)
+    val new = k.started.firstOrNull { it.id == order.get() }
+    if (new != null) Pick("Customer of the new work order", k.customers, remember(new) { object { var v: String? get() = new.partyId; set(x) { k.setCustomer(new, x) } } }::v, onAdd = { k.setCustomer(new, k.addParty(it)) }, onChange = { onChange(new) })
+    val id = order.get() ?: return
+    val tasks = k.tasksOf(id, task.get())
+    if (tasks.isNotEmpty() || k.mayOrder) Pick("Task", tasks, task, none = "No task", was = k.was(Tables.task, task.get()), onAdd = if (k.mayOrder) ({ name -> task.set(k.addTask(id, name)) }) else null)
+}
 
 @Composable
 fun mayAdd(company: String, area: Area) = LocalCore.current.let { core -> once(company to area) { core.can(company, area) } == true }

@@ -165,7 +165,7 @@ fun SettingsPage() = PlainPage("Settings") { pad ->
             Note(s.receiptFolder?.let { "Pictures and PDFs in “${Uri.decode(it).substringAfterLast(':')}” are read for ${co.name(s.receiptCompany.orEmpty())} when you open Receipts. The files stay where they are." } ?: "Pick a folder on this phone, like the one your scanner app saves to. New pictures and PDFs in it are then read when you open Receipts.")
             Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp)) { BigButton("Pick a folder") { folder.launch(null) }; if (s.receiptFolder != null) TextButton({ core.settings.update { it.copy(receiptFolder = null) } }) { Text("Stop") } }
         }
-        if (admins.edit(Area.Admin)) Section("Bring in Timewatch") { Note("In Timewatch, export the database, then pick that file here. Clients become customers, tasks become work orders, and time, rates, invoices and payments come along. Doing it again only adds what is new."); BigButton("Pick the export", modifier = Modifier.padding(top = 8.dp)) { timewatch.launch(arrayOf("*/*")) } }
+        if (admins.edit(Area.Admin)) Section("Bring in Timewatch") { Note("In Timewatch, export the database, then pick that file here. Clients become customers, projects become work orders, and tasks become the tasks on them, and time, rates, invoices and payments come along. Doing it again only adds what is new."); BigButton("Pick the export", modifier = Modifier.padding(top = 8.dp)) { timewatch.launch(arrayOf("*/*")) } }
         Section("About") { ListRow("BookWatch ${BuildConfig.VERSION_NAME}", "Updates, and what changed in each version", modifier = Modifier.clickable { nav.open { AboutPage() } }) }
     }
 }
@@ -214,7 +214,7 @@ private fun CompanyPage(id: String) {
     class All(val c: Company, val link: Link, val rules: Access, val server: Connection?, val people: List<Member>, val rates: List<Rate>, val taxes: List<TaxRate>, val conflicts: List<Conflict>, val refused: List<Pair<Entity, String>>, val projects: List<PickerOption>)
     val all by load("company", "_link", "member", "rate", "tax_rate", "conflict", *Tables.all.map { it.name }.toTypedArray(), key = id) { c ->
         val l = c.store.link(id); val row = c.store.get(Tables.company, id)
-        if (l == null || row == null) null else All(row, l, l.accessRules(), c.store.connections().firstOrNull { it.id == l.connectionId }, c.store.of(Tables.member, listOf(id)), c.store.of(Tables.rate, listOf(id), order = "name"), c.store.of(Tables.taxRate, listOf(id), order = "name"), c.store.of(Tables.conflict, listOf(id), "resolved = 0"), c.store.refused(id), Choices(c.store, id).projects)
+        if (l == null || row == null) null else All(row, l, l.accessRules(), c.store.connections().firstOrNull { it.id == l.connectionId }, c.store.of(Tables.member, listOf(id)), c.store.of(Tables.rate, listOf(id), order = "name"), c.store.of(Tables.taxRate, listOf(id), order = "name"), c.store.of(Tables.conflict, listOf(id), "resolved = 0"), c.store.refused(id), Choices(c.store, id, c.documents).projects)
     }
     var leaving by remember { mutableStateOf(false) }
     val a = all

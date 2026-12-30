@@ -19,11 +19,11 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 
 /** A device with one company, at noon on 2026-12-28 in New York unless a test moves the clock. */
-class World {
+class World(driver: JdbcSqliteDriver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)) {
     val tz = TimeZone.of("America/New_York")
     var clock = at(28, 12)
     var today = "2026-12-28"
-    val store = Store(JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)) { clock }
+    val store = Store(driver) { clock }
     val documents = Documents(store) { today }
     val time = TimeBook(store) { clock }
     val billing = Billing(store, documents, time)
@@ -44,7 +44,11 @@ class World {
 
     fun rate(cents: Long, daily: Long? = null) = Tables.rate.new(company) { name = "Std"; hourlyCents = cents; overtimeDailyMinutes = daily }.also { store.save(it) }
 
-    fun worked(order: String?, day: Int, from: Int, to: Int, party: String? = customer.id) = Tables.timeEntry.new(company) {
-        memberId = me; startAt = at(day, from); endAt = at(day, to); time.assign(this, party, order)
+    fun order(title: String, company: String = this.company, party: String? = customer.id) = documents.new(company, com.bookwatch.shared.schema.DocType.WORK_ORDER) { this.title = title; partyId = party }.also { documents.save(it, emptyList()) }
+
+    fun worked(order: String?, day: Int, from: Int, to: Int, party: String? = customer.id, task: String? = null) = Tables.timeEntry.new(company) {
+        memberId = me; startAt = at(day, from); endAt = at(day, to); time.assign(this, party, order, taskId = task)
+        // Time from before work orders were a must.
+        if (order == null) importKey = "older"
     }.also { time.save(it) }
 }

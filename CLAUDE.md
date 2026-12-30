@@ -182,6 +182,7 @@ On the web page (desktop) every list has its search, filter and Sort boxes in a 
 - **Fast scroll:** a long list shows a slider at its right edge while it scrolls. Holding it makes it bigger and shows a popup of where the top of the view is, following the list's sort (a date when sorted by date, a name, an amount); dragging it jumps through the list.
 - **Paging animation:** swiping between periods (calendar weeks, months, years) works like a pager: as the current period slides away, the next one is already there sliding in with the finger. Letting go never snaps: a quick flick moves on even if it was short, a slow release moves on past a fifth of the way and otherwise glides back, and quick swipes in a row each count. This glide plays even when the phone has animations turned off. The title changes as soon as the next period is more than halfway in.
 - **Delete:** every selection bar's pencil (or bar) offers Delete, always with a confirmation.
+- **Pickers:** a menu for picking a record has a search box at its top with a plus beside it: type to search, and the plus adds what was typed when it isn't there. Never put a separate plus button next to a field.
 - **Dialogs:** Save always closes the dialog. If what is typed can't be saved, Save is greyed out rather than doing nothing.
 
 **Core priorities:** Reliable data, offline operation, independent company servers, self-hosting, cross-platform support, and long-term maintainability.
@@ -199,12 +200,15 @@ Everything above is the general direction. This part says what BookWatch is. **W
 
 - A server can run several companies. The app can connect to several servers and companies at once, and can also keep companies that only live on the phone.
 - Permissions are set per person, per company and per area (time, work orders, sales, money, purchasing, inventory, assets, projects, contacts). Someone can join another person's server as an employee who can only record their own time.
+- **Every app works fully on its own.** Someone can run a real business on just the phone app or just the desktop app, without ever setting up a server. A server is an option that adds sync, several people and the web page; nothing may require one. A company made on a device can be moved to a server later.
 - Time recorded for someone else's company can also be kept in your own company, so your own server has all your hours.
 - The server keeps everything forever. Phones keep what their settings say, plus anything still active.
 
 ## How the parts fit together
 
-- **Work orders are the center.** Time, materials and expenses go onto a work order. A work order becomes one or more invoices. There are no "tasks"; a project is only a way to group work orders and costs to see what something cost.
+- **Work orders are the center.** Time, materials and expenses go onto a work order. A work order becomes one or more invoices. A project is only a way to group work orders and costs to see what something cost.
+- **Time always goes on a work order** (`TimeBook.problem`), which brings its own customer and project. Only older time, imports and copies kept for another company may lack one. Never add a way to record time without one.
+- **Tasks split a work order** (`task`: Electrical, Mechanical, …). Time, lines, purchases and receipts can name a task of their own work order; without one they belong to the work order as a whole. Work orders, invoices and prints show them task by task (`Billing.tasks`, `byTask`). A task's rate goes before the work order's. Deleting a task keeps what was on it.
 - **Quote → work order → invoice**, and **purchase order → goods receipt → purchase invoice**, are all rows in `document`, and any of them can be converted to the next. What is left to invoice or receive is worked out from the lines, never stored.
 - **All money movement is a `txn`**: income, expense or a transfer between accounts. An invoice payment is an income `txn` that points at the invoice. Never record money anywhere else, or it gets counted twice.
 - **Balances and stock on hand are worked out, not stored.** When a phone drops old rows, the server sends their total (the "carry") so balances stay right.
@@ -237,14 +241,15 @@ Everything above is the general direction. This part says what BookWatch is. **W
 - Access rules live in `shared/.../access/Access.kt`. The app uses them to hide things; the server uses the same rules to refuse things.
 - Every sync rule needs a test that runs against a real PostgreSQL (`server/src/test`).
 - Nothing on the phone may poll. Sync runs when something changed, when the app opens, and a few times a day, and only when there is a network.
-- Bump `versionCode` and `versionName` for each APK and `VERSION` in `Main.kt`, all to the same version, and add the changes to `CHANGELOG.md`. The app and the web page show that file to people (`Updates.kt`): a `## version` heading, then one `- ` line per change, each on a single line and in plain words. The GitHub release gets the same text, and the APK must be attached to it, because the update alert links to it.
+- Bump `versionCode` and `versionName` for each APK and `VERSION` in the server's `Main.kt` and the desktop app's `Service.kt`, all to the same version, and add the changes to `CHANGELOG.md`. The app and the web page show that file to people (`Updates.kt`): a `## version` heading, then one `- ` line per change, each on a single line and in plain words. The GitHub release gets the same text, and the APK must be attached to it, because the update alert links to it.
 
 ## Building and releasing
 
 - JDK 17 and the Android SDK are in `%USERPROFILE%\devtools`. There is no Docker on this PC; GitHub Actions builds and tests the container.
-- `./gradlew :shared:jvmTest :server:test` runs the tests, `./gradlew :androidApp:assembleRelease` builds the APK.
+- `./gradlew :shared:jvmTest :server:test :desktop:test` runs the tests, `./gradlew :androidApp:assembleRelease` builds the APK.
 - `./gradlew :server:demo` starts a server with made-up data on http://localhost:8099, for trying the web page or the app (the emulator reaches it at http://10.0.2.2:8099).
-- The web page (`server/src/main/resources/web`, `Desk.kt`) runs the same shared code as the app. Anything that calculates belongs in `shared`, never in JavaScript.
+- `./gradlew :desktop:run` starts the desktop app (set `BOOKWATCH_HOME` to a scratch folder first, or it opens the real books of whoever uses this computer), `:desktop:trial` runs it without its window for a browser, `:desktop:windowsApp` packs a folder that runs as it is. `:desktop:windowsInstaller` makes the setup file; it needs WiX 3, so GitHub Actions builds it.
+- The web page (`desk/`: `src/main/resources/web` and `Desk.kt`) is used by the server and by the desktop app alike, and runs the same shared code as the phone. Anything that calculates belongs in `shared`, never in JavaScript.
 - `docs/smoke-test.sh` runs the container for real, including a backup and a restore. Keep the commands in it and in `docs/BACKUP.md` the same.
 - `keystore.properties` and the keystore are never committed. The same key must sign every release or updates won't install.
 

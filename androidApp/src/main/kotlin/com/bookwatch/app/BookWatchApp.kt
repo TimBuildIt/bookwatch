@@ -73,8 +73,8 @@ class Core(val app: Application) {
         engine { config { connectTimeout(12, TimeUnit.SECONDS); readTimeout(90, TimeUnit.SECONDS); writeTimeout(90, TimeUnit.SECONDS) } }
     }
     val sync = Sync(store, http, device.id, device::token, vault)
-    val accounts = Accounts(this)
     val syncer = Syncer(this)
+    val accounts = com.bookwatch.shared.sync.Accounts(store, http, sync, device, vault) { syncer.now() }
     val reader = Reader(this)
 
     /** Short messages for the bar at the bottom. */

@@ -37,14 +37,14 @@ object History {
     val REFERENCES = mapOf(
         "party_id" to "party", "project_id" to "project", "item_id" to "item", "account_id" to "money_account", "to_account_id" to "money_account", "money_account_id" to "money_account",
         "category_id" to "category", "tax_rate_id" to "tax_rate", "rate_id" to "rate", "work_order_id" to "document", "document_id" to "document", "invoice_id" to "document", "source_id" to "document",
-        "member_id" to "member", "assigned_to" to "member", "asset_id" to "asset", "plan_id" to "service_plan", "txn_id" to "txn", "source_txn_id" to "txn", "logo_id" to "attachment",
+        "member_id" to "member", "assigned_to" to "member", "asset_id" to "asset", "plan_id" to "service_plan", "task_id" to "task", "txn_id" to "txn", "source_txn_id" to "txn", "logo_id" to "attachment",
     )
 
     /** Bookkeeping of the program itself, which says nothing to a person. */
     val INTERNAL = setOf("position", "import_key", "sha256", "file_hash", "invoice_line_id", "source_line_id", "mirror_of", "mirror_company", "user_id", "entry_id", "owner_id", "owner_table", "mime", "size", "raw_text", "created_at", "updated_at")
 
     private val KINDS = mapOf(
-        "company" to "Company", "party" to "Customer or supplier", "rate" to "Hourly rate", "tax_rate" to "Sales tax", "project" to "Project", "line" to "Line", "time_entry" to "Time", "time_pause" to "Break",
+        "company" to "Company", "party" to "Customer or supplier", "rate" to "Hourly rate", "tax_rate" to "Sales tax", "project" to "Project", "task" to "Task", "line" to "Line", "time_entry" to "Time", "time_pause" to "Break",
         "money_account" to "Account", "category" to "Category", "txn" to "Money", "txn_split" to "Split", "item" to "Item", "item_vendor" to "Supplier's price", "stock_move" to "Stock change", "asset" to "Vehicle or asset",
         "asset_event" to "Vehicle log", "service_plan" to "Service plan", "attachment" to "File", "receipt" to "Receipt", "member" to "Person",
     )
@@ -60,6 +60,7 @@ object History {
         fun s(k: String) = (row[k] as? String).orEmpty()
         return when (table) {
             "document" -> "${s("number")} ${s("title")}".trim()
+            "task" -> listOfNotNull(name(s("document_id")), s("name")).filter { it.isNotBlank() }.joinToString(": ")
             "line" -> listOfNotNull(name(s("document_id")), s("description").lines().first()).filter { it.isNotBlank() }.joinToString(": ")
             "time_entry" -> name(s("member_id")).orEmpty()
             "txn" -> listOfNotNull(name(s("party_id")), s("memo")).filter { it.isNotBlank() }.joinToString(", ").ifEmpty { s("type").replaceFirstChar(Char::uppercase) }

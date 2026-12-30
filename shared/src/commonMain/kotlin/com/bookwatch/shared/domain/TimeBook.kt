@@ -7,6 +7,7 @@ import com.bookwatch.shared.pay.worked
 import com.bookwatch.shared.schema.Company
 import com.bookwatch.shared.schema.Document
 import com.bookwatch.shared.schema.Tables
+import com.bookwatch.shared.schema.Task
 import com.bookwatch.shared.schema.TimeEntry
 import com.bookwatch.shared.schema.TimePause
 import com.bookwatch.shared.store.Store
@@ -34,17 +35,19 @@ class TimeBook(private val store: Store, private val now: () -> Long = { Clock.S
 
     fun pauses(entryId: String): List<TimePause> = store.list(Tables.timePause, "entry_id = ?", listOf(entryId), "start_at")
 
-    /** The rate that applies: the work order's, then the customer's, then the company's. */
-    fun rateFor(companyId: String, partyId: String?, workOrder: Document?): String? =
-        workOrder?.rateId ?: store.get(Tables.party, partyId)?.rateId ?: store.get(Tables.company, companyId)?.rateId
+    /** The rate that applies: the task's, then the work order's, the customer's and the company's. */
+    fun rateFor(companyId: String, partyId: String?, workOrder: Document?, task: Task? = null): String? =
+        task?.rateId ?: workOrder?.rateId ?: store.get(Tables.party, partyId)?.rateId ?: store.get(Tables.company, companyId)?.rateId
 
-    /** Puts [entry] on a work order (or just a customer), taking over its project and copying its rate. */
-    fun assign(entry: TimeEntry, partyId: String?, workOrderId: String?, projectId: String? = null, rateId: String? = null) {
+    /** Puts [entry] on a work order and one of its tasks, taking over its customer and project and copying its rate. */
+    fun assign(entry: TimeEntry, partyId: String?, workOrderId: String?, projectId: String? = null, rateId: String? = null, taskId: String? = entry.taskId) {
         val order = store.get(Tables.document, workOrderId)
+        val task = store.get(Tables.task, taskId)?.takeIf { it.documentId == order?.id && it.deletedAt == null }
         entry.workOrderId = order?.id
+        entry.taskId = task?.id
         entry.partyId = order?.partyId ?: partyId
         entry.projectId = order?.projectId ?: projectId
-        setRate(entry, rateId ?: rateFor(entry.companyId, entry.partyId, order))
+        setRate(entry, rateId ?: rateFor(entry.companyId, entry.partyId, order, task))
         if (entry.mileagePrice == 0L) {
             val company = store.get(Tables.company, entry.companyId)
             val usual = Units.of(company).distance
@@ -62,15 +65,16 @@ class TimeBook(private val store: Store, private val now: () -> Long = { Clock.S
         entry.overtimePercent = rate?.overtimePercent
     }
 
-    fun punchIn(companyId: String, partyId: String?, workOrderId: String?, projectId: String? = null, at: Long = now()): TimeEntry = store.tx {
+    fun punchIn(companyId: String, workOrderId: String?, taskId: String? = null, at: Long = now()): TimeEntry = store.tx {
         if (running() != null) throw BookException("The timer is already running. Punch out first.")
         if (at > now()) throw BookException("The start can't be in the future.")
         val me = store.links().firstOrNull { it.companyId == companyId }?.memberId ?: throw BookException("You aren't set up in this company yet.")
         Tables.timeEntry.new(companyId) {
             memberId = me
             startAt = at
-            assign(this, partyId, workOrderId, projectId)
+            assign(this, null, workOrderId, taskId = taskId)
         }.also { e ->
+            problem(e)?.let { throw BookException(it) }
             store.save(e)
             val order = store.get(Tables.document, e.workOrderId)
             // Work has started, if this person may say so.
@@ -106,6 +110,8 @@ class TimeBook(private val store: Store, private val now: () -> Long = { Clock.S
         val saved = store.get(Tables.timeEntry, e.id)
         return when {
             saved?.invoiceId != null && saved.deletedAt == null -> "This time is on an invoice. Change it there, or delete the invoice first."
+            // Time from before this rule, from an import or kept for another company stays as it is.
+            e.workOrderId == null && e.mirrorOf == null && e.importKey == null && (saved == null || saved.workOrderId != null) -> "Pick a work order. Time always goes on one."
             end == null && e.startAt > now() -> "A running timer can't start in the future."
             end != null && end < e.startAt -> "The end is before the start."
             end != null && e.breakMinutes * 60_000 > end - e.startAt -> "The break is longer than the time worked."
@@ -158,7 +164,7 @@ class TimeBook(private val store: Store, private val now: () -> Long = { Clock.S
         copy.mileageUnit = e.mileageUnit
         copy.mirrorOf = e.id
         copy.mirrorCompany = from
-        copy.note = listOfNotNull(store.get(Tables.document, e.workOrderId)?.title?.takeIf { it.isNotBlank() }, e.note.takeIf { it.isNotBlank() }).joinToString(": ")
+        copy.note = listOfNotNull(listOfNotNull(store.get(Tables.document, e.workOrderId)?.title, store.get(Tables.task, e.taskId)?.name).filter { it.isNotBlank() }.joinToString(", ").ifEmpty { null }, e.note.takeIf { it.isNotBlank() }).joinToString(": ")
         if (existing == null) assign(copy, customer.id, null)
         store.save(copy)
     }

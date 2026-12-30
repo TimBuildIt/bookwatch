@@ -13,3 +13,4 @@ keystore.properties
 # Server data when run from source
 /data/
 .env
+*.log

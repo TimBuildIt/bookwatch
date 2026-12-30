@@ -12,6 +12,8 @@ lifecycle = "2.8.7"
 coreKtx = "1.15.0"
 work = "2.10.0"
 mlkitText = "16.0.1"
+jcef = "152.0.6"
+jna = "5.15.0"
 postgres = "42.7.4"
 hikari = "6.2.1"
 pdfbox = "3.0.3"
@@ -31,6 +33,9 @@ sqldelight-sqlite-driver = { module = "app.cash.sqldelight:sqlite-driver", versi
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
+ktor-client-java = { module = "io.ktor:ktor-client-java", version.ref = "ktor" }
+jcefmaven = { module = "me.friwi:jcefmaven", version.ref = "jcef" }
+jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
 ktor-server-cio = { module = "io.ktor:ktor-server-cio", version.ref = "ktor" }
 ktor-server-status-pages = { module = "io.ktor:ktor-server-status-pages", version.ref = "ktor" }

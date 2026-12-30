@@ -93,7 +93,7 @@ import kotlinx.datetime.plus
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 
-private class Entry(val w: Worked, val party: String?, val order: String?, val orderId: String?, val project: String?, val who: String?, val billable: Boolean, val hours: kotlin.time.Duration, val cents: Long?) {
+private class Entry(val w: Worked, val party: String?, val order: String?, val orderId: String?, val project: String?, val who: String?, val billable: Boolean, val hours: kotlin.time.Duration, val cents: Long?, val taskId: String?, val task: String?) {
     val date get() = w.start.toLocalDateTime(zone).date
 }
 private const val MIDDLE = 1200
@@ -108,7 +108,7 @@ fun TimeTab(rights: Rights) {
     val (from, to) = periodAt(core, kind, pager.currentPage - MIDDLE)
     LaunchedEffect(from, kind) { if (picked?.let { it < from.toString() || it >= to.toString() } == true) picked = null }
     // While the next period is being looked up the last one's rows would be wrong, so the list waits for its own.
-    val data by load("time_entry", "time_pause", "document", "party", "project", "member", key = from to kind) { c ->
+    val data by load("time_entry", "time_pause", "document", "task", "party", "project", "member", key = from to kind) { c ->
         val s = c.time.timesheet(c.companies(), from, to, c.periods)
         val rows = c.store.of(Tables.timeEntry, c.companies()).associateBy { it.id }
         val me = c.companies().mapNotNull { c.store.link(it)?.memberId }
@@ -116,14 +116,14 @@ fun TimeTab(rights: Rights) {
             val r = rows[w.id]
             Entry(
                 w, w.work.clientId?.let { c.store.get(Tables.party, it)?.name } ?: r?.mirrorCompany?.ifBlank { null }, title(c.store.get(Tables.document, w.work.workOrderId)), w.work.workOrderId, w.work.projectId?.let { c.store.get(Tables.project, it)?.name },
-                if (w.memberId in me) null else c.store.get(Tables.member, w.memberId)?.name, r?.billable != false, s.entryWorked(w.id, from, to), s.entryAmount(w.id, from, to),
+                if (w.memberId in me) null else c.store.get(Tables.member, w.memberId)?.name, r?.billable != false, s.entryWorked(w.id, from, to), s.entryAmount(w.id, from, to), r?.taskId, c.store.get(Tables.task, r?.taskId)?.name,
             )
         }
     }
     val money = rights.view(Area.Sales)
     ListPage(
         items = data?.takeIf { it.first == from }?.second, key = "time", noun = "entries", id = { it.w.id }, pinned = true,
-        text = { listOf(it.party, it.order, it.project, it.who, it.w.note) },
+        text = { listOf(it.party, it.order, it.task, it.project, it.who, it.w.note) },
         sorts = listOf<SortBy<Entry>>(
             SortBy("Date", true, { Fmt.dayShort(it.date) }) { it.w.start },
             SortBy("Hours", true, { it.hours.formatHm() }) { it.hours },
@@ -134,6 +134,7 @@ fun TimeTab(rights: Rights) {
             FilterBy("Customer") { e -> e.w.work.clientId?.let { PickerOption(it, e.party ?: "?") } },
             FilterBy("Project") { e -> e.w.work.projectId?.let { PickerOption(it, e.project ?: "?") } },
             FilterBy("Work order") { e -> e.orderId?.let { PickerOption(it, e.order ?: "?") } },
+            FilterBy("Task") { e -> e.task?.let { PickerOption(it, it) } },
             FilterBy("Who") { e -> e.w.memberId?.let { PickerOption(it, e.who ?: "Me") } },
             FilterBy("Status", false) { e -> PickerOption(e.w.billingStatus.name, e.w.billingStatus.label) },
         ),
@@ -183,7 +184,7 @@ fun TimeTab(rights: Rights) {
         },
     ) { e ->
         ListRow(
-            e.party ?: e.order ?: co.name(e.w.companyId), co.with(e.w.companyId, e.order.takeIf { e.party != null }, e.who, e.w.note),
+            e.party ?: e.order ?: co.name(e.w.companyId), co.with(e.w.companyId, e.order.takeIf { e.party != null }, e.task, e.who, e.w.note),
             e.hours.formatHm(), "${Fmt.dayShort(e.date).substringAfter(", ")} ${clock(e.w.start.toEpochMilliseconds())}" + if (money && e.cents != null) " · ${co.cash(e.w.companyId, e.cents)}" else "",
             if (!money || !e.billable) MaterialTheme.colorScheme.outline else when (e.w.billingStatus) { BillingStatus.Unbilled -> StatusColors.Unbilled; BillingStatus.Invoiced -> StatusColors.Invoiced; BillingStatus.Paid -> StatusColors.Paid },
         )
@@ -293,7 +294,9 @@ fun EditTime(id: String?, company: String, on: String? = null) {
             com.bookwatch.app.ui.kit.BigButton("Open ${invoice.number}") { nav.replace { DocPage(invoice.id) } }
         }
     }
-    val before = remember { Triple(e.partyId, e.workOrderId, e.projectId) }
+    val before = remember { listOf(e.partyId, e.workOrderId, e.projectId, e.taskId) }
+    // Time always goes on a work order; what was recorded before that may stay as it is.
+    val loose = id != null && before[1] == null
     var pauses by remember { mutableStateOf(saved) }
     val gone = remember { mutableListOf<TimePause>() }
     form.changes
@@ -304,11 +307,11 @@ fun EditTime(id: String?, company: String, on: String? = null) {
     val length = ((e.endAt ?: System.currentTimeMillis()) - e.startAt).coerceAtLeast(0)
     val tooLong = e.endAt != null && e.breakMinutes * 60_000 > length
     FormPage(
-        if (id == null) "Add time" else if (e.endAt == null) "Running" else "Time", form, ready = !tooLong && !(e.endAt == null && e.startAt > System.currentTimeMillis()),
+        if (id == null) "Add time" else if (e.endAt == null) "Running" else "Time", form, ready = !tooLong && (loose || e.workOrderId != null) && !(e.endAt == null && e.startAt > System.currentTimeMillis()),
         onSave = {
             core.act({ overlap: Boolean -> nav.back(); if (overlap) core.say("Saved. It overlaps other time of the same person.") }) {
                 core.store.tx {
-                    if (id == null || before != Triple(e.partyId, e.workOrderId, e.projectId)) core.time.assign(e, e.partyId, e.workOrderId, e.projectId)
+                    if (id == null || before != listOf(e.partyId, e.workOrderId, e.projectId, e.taskId)) core.time.assign(e, e.partyId, e.workOrderId, e.projectId)
                     // Breaks outside the new times don't count any more.
                     gone.forEach { core.store.delete(it) }
                     core.time.save(e)
@@ -332,9 +335,10 @@ fun EditTime(id: String?, company: String, on: String? = null) {
                 IconButton({ gone += p; pauses = pauses - p; form.touched() }) { Icon(Icons.Filled.Close, "Remove break") }
             }
         }
-        form.Pick("Work order", k.orderOptions, e::workOrderId, none = "No work order", was = k.was(Tables.document, e.workOrderId), onChange = { o -> k.orders.firstOrNull { it.id == o }?.let { e.partyId = it.partyId; e.projectId = it.projectId } })
-        form.Pick("Customer", k.customers, e::partyId, was = k.was(Tables.party, e.partyId), onAdd = if (rules.edit(Area.Contacts)) ({ e.partyId = k.addParty(it) }) else null, onChange = { e.workOrderId = null })
-        form.Pick("Project", k.projects, e::projectId, was = k.was(Tables.project, e.projectId), onAdd = if (rules.edit(Area.Projects)) ({ e.projectId = k.addProject(it, e.partyId) }) else null)
+        form.OrderAndTask(k, e::workOrderId, e::taskId, none = if (loose) "No work order" else null, onChange = { o -> if (o != null) { e.partyId = o.partyId; e.projectId = o.projectId } })
+        // A work order brings its own customer and project.
+        if (e.workOrderId == null && loose) form.Pick("Customer", k.customers, e::partyId, was = k.was(Tables.party, e.partyId), onAdd = if (rules.edit(Area.Contacts)) ({ e.partyId = k.addParty(it) }) else null)
+        if (e.workOrderId == null && loose) form.Pick("Project", k.projects, e::projectId, was = k.was(Tables.project, e.projectId), onAdd = if (rules.edit(Area.Projects)) ({ e.projectId = k.addProject(it, e.partyId) }) else null)
         if (rules.edit(Area.Time) && k.members.size > 1) form.Pick("Who", k.members, e::memberId, none = null, was = k.was(Tables.member, e.memberId))
         form.Text("What was done", e::note, lines = 2)
         Side {
@@ -343,6 +347,6 @@ fun EditTime(id: String?, company: String, on: String? = null) {
         }
         if (e.mirrorCompany.isNotBlank()) Note("A copy of time worked for ${e.mirrorCompany}.")
         if (id != null) FilesSection("time_entry", id, company, e.projectId)
-        Section("") { Note("Rate: ${e.rateCents?.let { LocalCompanies.current.cash(company, it) + " an hour" } ?: "taken from the work order, customer or company"}") }
+        Section("") { Note("Rate: ${e.rateCents?.let { LocalCompanies.current.cash(company, it) + " an hour" } ?: "taken from the task, work order, customer or company"}") }
     }
 }

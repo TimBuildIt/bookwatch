@@ -130,7 +130,7 @@ fun TxnPage(row: Txn?, company: String, type: String, fresh: Boolean = row == nu
             if (doc.isNullOrEmpty()) {
                 form.Pick("Project", k.projects, t::projectId, was = k.was(Tables.project, t.projectId))
                 if (!income) {
-                    form.Pick("Work order", k.orderOptions, t::workOrderId, was = k.was(Tables.document, t.workOrderId), onChange = { o -> k.orders.firstOrNull { it.id == o }?.let { t.projectId = it.projectId ?: t.projectId; t.billable = true } ?: run { t.billable = false } })
+                    form.OrderAndTask(k, t::workOrderId, t::taskId, onChange = { o -> if (o != null) t.projectId = o.projectId ?: t.projectId; t.billable = o != null })
                     if (t.workOrderId != null) form.Check("Charge on to the customer", t::billable)
                 }
                 if (k.assets.isNotEmpty()) form.Pick("Vehicle or asset", k.assetOptions, t::assetId, was = k.was(Tables.asset, t.assetId))
@@ -263,7 +263,7 @@ fun ReceiptPage(id: String) {
             Side { form.Text("PO number", r::poNumber, Modifier.weight(1f)); form.Text("Their number", r::theirNumber, Modifier.weight(1f)) }
             if (r.documentId == null) {
                 form.Pick("Category", k.categoryOptions(income), r::categoryId, was = k.was(Tables.category, r.categoryId), onAdd = { r.categoryId = k.addCategory(it, income) })
-                if (!income) form.Pick("Work order", k.orderOptions, r::workOrderId, was = k.was(Tables.document, r.workOrderId), onChange = { o -> k.orders.firstOrNull { it.id == o }?.projectId?.let { r.projectId = it } })
+                if (!income) form.OrderAndTask(k, r::workOrderId, r::taskId, onChange = { o -> o?.projectId?.let { r.projectId = it } })
                 form.Pick("Project", k.projects, r::projectId, was = k.was(Tables.project, r.projectId))
                 form.Pick("Vehicle or asset", k.assetOptions, r::assetId, was = k.was(Tables.asset, r.assetId), onAdd = if (rules.edit(Area.Assets)) ({ r.assetId = k.addAsset(it, null) }) else null)
                 val listed = lines.sumOf { it.amountCents }; val rest = r.totalCents - listed

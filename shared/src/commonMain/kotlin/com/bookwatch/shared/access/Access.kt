@@ -50,6 +50,8 @@ class Access(private val levels: Map<Area, Level>, val memberId: String?) {
         "asset", "asset_event", "service_plan" -> view(Area.Assets)
         "document" -> view(areaOf(row)) || pickable(row)
         "line" -> parent("document", row.str("document_id"))?.let { view(areaOf(it)) } ?: false
+        // Only names, for whoever puts time on them. They stay when the work order is finished, so one that is opened again has them.
+        "task" -> view(Area.Work) || own(Area.Time)
         "time_entry" -> view(Area.Time) || own(Area.Time) && mine(row)
         "time_pause" -> view(Area.Time) || own(Area.Time) && parent("time_entry", row.str("entry_id"))?.let(::mine) == true
         "receipt" -> view(Area.Purchasing) || own(Area.Purchasing) && mine(row)
@@ -74,6 +76,7 @@ class Access(private val levels: Map<Area, Level>, val memberId: String?) {
         // The person's own document type decides; a work order's prices also need Sales.
         "line" -> if (view(Area.Sales) || view(Area.Purchasing)) emptySet() else LINE_MONEY
         "time_entry" -> if (view(Area.Sales)) emptySet() else TIME_MONEY
+        "task" -> (if (view(Area.Sales)) emptySet() else setOf("rate_id")) + (if (view(Area.Work)) emptySet() else setOf("notes"))
         "item" -> if (view(Area.Purchasing) || edit(Area.Inventory)) emptySet() else setOf("cost_price", "markup_percent")
         "asset" -> if (edit(Area.Assets) || view(Area.Money)) emptySet() else setOf("price_cents", "value_cents")
         else -> emptySet()
@@ -93,7 +96,7 @@ class Access(private val levels: Map<Area, Level>, val memberId: String?) {
             "item_vendor" -> need(edit(Area.Inventory) || edit(Area.Purchasing), "change supplier prices")
             "asset", "asset_event", "service_plan" -> need(edit(Area.Assets), "change assets")
             "document" -> need(edit(areaOf(new)) && (old == null || edit(areaOf(old))), "change this document")
-            "line" -> {
+            "line", "task" -> {
                 val docs = listOfNotNull(new, old).map { parent("document", it.str("document_id")) }
                 need(docs.all { it != null && edit(areaOf(it)) }, "change this document")
             }

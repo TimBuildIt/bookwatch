@@ -1,48 +1,49 @@
-package com.bookwatch.app
+package com.bookwatch.shared.sync
 
-import android.os.Build
 import com.bookwatch.shared.schema.Tables
 import com.bookwatch.shared.store.Connection
 import com.bookwatch.shared.store.Link
+import com.bookwatch.shared.store.Store
 import com.bookwatch.shared.store.connections
 import com.bookwatch.shared.store.deleteConnection
 import com.bookwatch.shared.store.link
 import com.bookwatch.shared.store.links
 import com.bookwatch.shared.store.saveConnection
 import com.bookwatch.shared.store.saveLink
-import com.bookwatch.shared.sync.AcceptRequest
-import com.bookwatch.shared.sync.Api
-import com.bookwatch.shared.sync.Health
-import com.bookwatch.shared.sync.JoinRequest
-import com.bookwatch.shared.sync.LoginRequest
-import com.bookwatch.shared.sync.NewCompany
-import com.bookwatch.shared.sync.Session
-import com.bookwatch.shared.sync.SetupRequest
-import com.bookwatch.shared.sync.unsent
+import io.ktor.client.HttpClient
 import java.net.URI
 
-/** Logins on servers and which company lives where. */
-class Accounts(private val core: Core) {
-    private val store get() = core.store
-    private val deviceName get() = "${Build.MANUFACTURER} ${Build.MODEL}".take(60)
+/** This device's id and its logins, kept wherever the system keeps secrets. */
+interface DeviceKeys {
+    val id: String
+    /** What the server calls this device. */
+    val name: String
+    fun token(connection: String): String?
+    fun saveToken(connection: String, token: String)
+    fun forget(connection: String)
+}
 
-    suspend fun health(url: String): Health = Api(core.http, checkAddress(url), "").get("/health", Health.serializer())
+/** Logins on servers and which company lives where, for every app. [changed] asks for a sync soon. */
+class Accounts(private val store: Store, private val http: HttpClient, private val sync: Sync, private val device: DeviceKeys, private val files: FileVault, private val changed: () -> Unit) {
+    private val deviceName get() = device.name
 
-    suspend fun login(url: String, username: String, password: String) = Api(core.http, checkAddress(url), "").let { it.server to it.post("/login", LoginRequest.serializer(), LoginRequest(username.trim(), password, core.device.id, deviceName), Session.serializer()) }.let { (u, s) -> keep(u, s) }
-    suspend fun join(url: String, code: String, name: String, username: String, password: String) = Api(core.http, checkAddress(url), "").let { it.server to it.post("/join", JoinRequest.serializer(), JoinRequest(code.trim(), username.trim(), password, name.trim(), core.device.id, deviceName), Session.serializer()) }.let { (u, s) -> keep(u, s) }
+    suspend fun health(url: String): Health = Api(http, checkAddress(url), "").get("/health", Health.serializer())
+
+    suspend fun login(url: String, username: String, password: String) = Api(http, checkAddress(url), "").let { it.server to it.post("/login", LoginRequest.serializer(), LoginRequest(username.trim(), password, device.id, deviceName), Session.serializer()) }.let { (u, s) -> keep(u, s) }
+    suspend fun join(url: String, code: String, name: String, username: String, password: String) = Api(http, checkAddress(url), "").let { it.server to it.post("/join", JoinRequest.serializer(), JoinRequest(code.trim(), username.trim(), password, name.trim(), device.id, deviceName), Session.serializer()) }.let { (u, s) -> keep(u, s) }
     suspend fun setup(url: String, code: String, name: String, username: String, password: String) {
-        Api(core.http, checkAddress(url), "").post("/setup", SetupRequest.serializer(), SetupRequest(code.trim(), username.trim(), password, name.trim()), Session.serializer())
+        Api(http, checkAddress(url), "").post("/setup", SetupRequest.serializer(), SetupRequest(code.trim(), username.trim(), password, name.trim()), Session.serializer())
         login(url, username, password)
     }
-    suspend fun accept(c: Connection, code: String) = keep(c.url, core.sync.api(c).post("/accept", AcceptRequest.serializer(), AcceptRequest(code.trim()), Session.serializer()).copy(token = core.device.token(c.id)!!))
+    suspend fun accept(c: Connection, code: String) = keep(c.url, sync.api(c).post("/accept", AcceptRequest.serializer(), AcceptRequest(code.trim()), Session.serializer()).copy(token = device.token(c.id)!!))
 
     private fun keep(url: String, s: Session) {
-        core.device.saveToken(s.userId, s.token)
+        device.saveToken(s.userId, s.token)
         store.saveConnection(Connection(s.userId, url, s.userId, s.username))
         // Signing in by hand brings back companies that were taken off this phone before.
         s.companies.forEach { store.setMeta("left:${it.companyId}", "") }
         add(s)
-        core.syncer.now()
+        changed()
     }
 
     private fun add(s: Session) = s.companies.forEach { c ->
@@ -52,35 +53,35 @@ class Accounts(private val core: Core) {
     }
 
     /** Companies this login was added to since the last time. */
-    suspend fun discover(c: Connection) = add(core.sync.api(c).get("/me", Session.serializer()))
+    suspend fun discover(c: Connection) = add(sync.api(c).get("/me", Session.serializer()))
 
     /** Puts a company that only lives on this phone on a server. Everything in it is then sent there. */
     suspend fun move(company: String, c: Connection) {
         val link = store.link(company)!!
         check(link.connectionId == null) { "This company is on a server already." }
         val name = store.get(Tables.company, company)!!.name
-        core.sync.api(c).post("/companies", NewCompany.serializer(), NewCompany(company, link.memberId!!, name), Session.serializer())
+        sync.api(c).post("/companies", NewCompany.serializer(), NewCompany(company, link.memberId!!, name), Session.serializer())
         store.tx {
             store.save(store.get(Tables.member, link.memberId)!!.apply { userId = c.userId })
             store.markAllUnsent(company)
             store.saveLink(link.copy(connectionId = c.id, access = com.bookwatch.shared.access.Role.Owner.access))
         }
-        core.syncer.now()
+        changed()
     }
 
     /** Takes a company off this phone. The caller has asked about anything [unsent]. */
     suspend fun leave(company: String) {
         store.setMeta("left:$company", "1")
-        store.list(Tables.attachment, "company_id = ?", listOf(company)).forEach { core.vault.remove(it.id) }
+        store.list(Tables.attachment, "company_id = ?", listOf(company)).forEach { files.remove(it.id) }
         store.removeCompany(company)
     }
 
     suspend fun signOut(c: Connection) {
         val mine = store.links().filter { it.connectionId == c.id }
         check(mine.sumOf { store.unsent(it) } == 0L) { "Some changes haven't been sent yet. Connect to the server first, so they aren't lost." }
-        runCatching { core.sync.api(c).post("/logout", kotlinx.serialization.json.JsonObject.serializer(), kotlinx.serialization.json.JsonObject(emptyMap()), kotlinx.serialization.json.JsonElement.serializer()) }
+        runCatching { sync.api(c).post("/logout", kotlinx.serialization.json.JsonObject.serializer(), kotlinx.serialization.json.JsonObject(emptyMap()), kotlinx.serialization.json.JsonElement.serializer()) }
         mine.forEach { leave(it.companyId); store.setMeta("left:${it.companyId}", "") }
-        core.device.forget(c.id)
+        device.forget(c.id)
         store.deleteConnection(c.id)
     }
 

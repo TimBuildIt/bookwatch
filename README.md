@@ -1,16 +1,17 @@
 # BookWatch
 
 Time, jobs, invoices, money, purchases, vehicles, property and receipts in one place, for a small company, for
-yourself, or for both. Android app, web page and your own server. Everything in the app works without a connection.
+yourself, or for both. Android app, Windows app, web page and your own server. The apps work completely by themselves;
+a server adds syncing, several people and the web page.
 
-This is version 0.1, the first one. Keep backups, and try it out before you rely on it.
+This is still young. Keep backups, and try it out before you rely on it.
 
 ## What it does
 
 | Area | |
 |---|---|
-| **Time** | Punch in on a work order, breaks, week/month/year calendar, overtime, a notification while the timer runs |
-| **Jobs** | Quote → work order → invoice, each made from the one before. Invoices collect the time, materials and expenses of a work order on one page. Payments, PDF, printing |
+| **Time** | Punch in on a work order and one of its tasks, breaks, week/month/year calendar, overtime, a notification while the timer runs |
+| **Jobs** | Quote → work order → invoice, each made from the one before. Work orders can be split into tasks, such as Electrical and Mechanical, each with its own time, materials and total. Invoices collect the time, materials and expenses of a work order on one page. Payments, PDF, printing |
 | **Money** | Income, expenses, split expenses, transfers, any number of bank accounts and cards, categories |
 | **Receipts** | Take a picture, share one to the app, or drop pictures and PDFs in a folder on the server or phone. BookWatch reads who it's from, the date, total, tax and the items with their part numbers, and links them to your inventory; you approve it. Checks work too, coming in or going out, and pay the invoice they are for. The picture stays with the entry |
 | **People** | Customers and suppliers in one list, with their vehicles, projects and work orders. Share them as contact files |
@@ -104,6 +105,10 @@ Open the newest `bookwatch-<version>.apk` from [Releases](https://github.com/Tim
 with Android 8 or newer. Start on the phone alone, or connect to a server: its address, user name and password, or an
 invite code. Updates install over the old version and keep your data.
 
+**On Windows:** run `BookWatch-<version>.exe` from the same page. It installs for you alone and needs nothing else. Windows
+may warn that it doesn't know the publisher, because the setup file isn't signed. Your books are in
+`%LOCALAPPDATA%\BookWatch`, with a copy of each of the last days in `backups`.
+
 Coming from Timewatch: export its database there, then pick that file under Settings → Bring in Timewatch.
 
 ## Development
@@ -111,15 +116,18 @@ Coming from Timewatch: export its database there, then pick that file under Sett
 | Module | |
 |---|---|
 | `shared/` | Kotlin Multiplatform: the tables, money and time rules, access rules, local store, sync |
-| `server/` | Ktor server, PostgreSQL, receipt reading, web page |
+| `desk/` | The web page and the Kotlin behind it, used by the server and the desktop app |
+| `server/` | Ktor server, PostgreSQL, receipt reading |
+| `desktop/` | Desktop app: the web page in a window of its own, with its own database |
 | `androidApp/` | Android app in Jetpack Compose |
 
 JDK 17, and the Android SDK (platform 35) for the app.
 
 ```sh
-./gradlew :shared:jvmTest :server:test     # tests; these start a real PostgreSQL by themselves
+./gradlew :shared:jvmTest :server:test :desktop:test   # tests; these start a real PostgreSQL by themselves
 ./gradlew :server:demo                     # a server with made-up data on http://localhost:8099
-./gradlew :androidApp:assembleDebug        # the app
+./gradlew :androidApp:assembleDebug        # the Android app
+./gradlew :desktop:windowsApp              # the Windows app as a folder that runs as it is
 ```
 
 [How it is built](docs/ARCHITECTURE.md) · [API](docs/API.md) · [Changes](CHANGELOG.md)

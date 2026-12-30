@@ -1,6 +1,7 @@
 package com.bookwatch.server
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.bookwatch.shared.domain.BookException
 import com.bookwatch.shared.domain.Units
 import com.bookwatch.shared.access.Role
 import com.bookwatch.shared.domain.Books as PhoneBooks
@@ -93,7 +94,8 @@ class AccessTest : Bench() {
         assertTrue(e.store.list(Tables.member).filter { it.id != e.store.link(shop.company)!!.memberId }.all { it.access == "" })
 
         // Their time arrives with the owner's rate on it, which they never see.
-        e.time.punchIn(shop.company, null, job.id, at = System.currentTimeMillis() - 3_600_000)
+        assertFailsWith<BookException> { e.time.punchIn(shop.company, null) }
+        e.time.punchIn(shop.company, job.id, at = System.currentTimeMillis() - 3_600_000)
         val worked = e.time.punchOut()
         e.sync(shop.company); a.sync(shop.company)
         assertEquals(7500, a.store.get(Tables.timeEntry, worked.id)!!.rateCents)
@@ -165,6 +167,45 @@ class AccessTest : Bench() {
         val me = a.store.link(shop.company)!!.memberId!!
         a.store.save(a.store.get(Tables.member, me)!!.apply { access = "time=own" }); a.sync(shop.company)
         assertEquals("Someone has to stay in charge of the company.", a.store.refused(shop.company).single().second)
+    }
+
+    /** Tasks reach whoever puts time on them, without their price; the time still gets the task's rate. */
+    @Test
+    fun anEmployeePutsTimeOnATask() {
+        val shop = Shop(); val a = shop.owner
+        val usual = Tables.rate.new(shop.company) { name = "Std"; hourlyCents = 5000 }
+        val special = Tables.rate.new(shop.company) { name = "Electrician"; hourlyCents = 9000 }
+        a.store.save(usual, special)
+        a.store.save(a.store.get(Tables.company, shop.company)!!.apply { rateId = usual.id })
+        val job = a.documents.new(shop.company, DocType.WORK_ORDER) { title = "Addition" }
+        a.documents.save(job, emptyList())
+        val task = a.documents.addTask(job, "Electrical").apply { rateId = special.id; notes = "private" }
+        a.store.save(task)
+        a.sync(shop.company)
+        assertEquals(0, a.store.refused(shop.company).size)
+
+        val (e, _) = shop.hire("eddie", Role.TimeOnly.access)
+        val seen = e.store.get(Tables.task, task.id)!!
+        assertEquals(listOf("Electrical", null, ""), listOf(seen.name, seen.rateId, seen.notes))
+        e.time.punchIn(shop.company, job.id, task.id, at = System.currentTimeMillis() - 3_600_000)
+        val worked = e.time.punchOut()
+        // They can't make or change one.
+        val forged = Tables.task.new(shop.company) { documentId = job.id; name = "Mine" }
+        e.store.save(forged, seen.apply { name = "Plumbing" })
+        e.sync(shop.company); a.sync(shop.company)
+        assertEquals(2, e.store.refused(shop.company).size)
+        assertEquals("Electrical", a.store.get(Tables.task, task.id)!!.name)
+        assertNull(a.store.get(Tables.task, forged.id))
+        a.store.get(Tables.timeEntry, worked.id)!!.let { assertEquals(task.id to 9000L, it.taskId to it.rateCents) }
+
+        // A field worker may; on another work order the task means nothing.
+        val (f, _) = shop.hire("fay", Role.Field.access)
+        val made = f.documents.addTask(f.store.get(Tables.document, job.id)!!, "Mechanical")
+        f.sync(shop.company); a.sync(shop.company)
+        assertEquals("Mechanical", a.store.get(Tables.task, made.id)!!.name)
+        a.documents.delete(a.documents.new(shop.company, DocType.WORK_ORDER) { title = "B" }.also { b -> a.documents.save(b, emptyList()); a.documents.addTask(b, "Gone") })
+        a.sync(shop.company); f.sync(shop.company)
+        assertEquals(listOf("Electrical", "Mechanical"), f.store.list(Tables.task).map { it.name }.sorted())
     }
 
     @Test

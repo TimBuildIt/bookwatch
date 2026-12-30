@@ -128,6 +128,7 @@ class Books(private val store: Store, private val documents: Documents, private 
             categoryId = if (pays == null) r.categoryId else null
             projectId = r.projectId ?: pays?.projectId
             workOrderId = r.workOrderId
+            taskId = r.taskId
             assetId = r.assetId
             billable = r.workOrderId != null && !income && pays == null
             memo = r.memo.ifBlank { pays?.let { "${DocKind.of(it.type).label} ${it.number}" }.orEmpty() }

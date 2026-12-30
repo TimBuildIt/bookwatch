@@ -40,7 +40,7 @@ class Deleting(private val store: Store, private val documents: Documents, priva
             "category" to listOf("txn" to "category_id", "txn_split" to "category_id", "line" to "category_id", "party" to "category_id"),
             "item" to listOf("line" to "item_id", "txn_split" to "item_id"),
             "asset" to listOf("asset_event" to "asset_id", "txn" to "asset_id", "txn_split" to "asset_id", "document" to "asset_id", "line" to "asset_id"),
-            "rate" to listOf("party" to "rate_id", "document" to "rate_id", "company" to "rate_id"),
+            "rate" to listOf("party" to "rate_id", "document" to "rate_id", "task" to "rate_id", "company" to "rate_id"),
             "tax_rate" to listOf("party" to "tax_rate_id", "document" to "tax_rate_id", "company" to "tax_rate_id"),
             "project" to listOf("document" to "project_id", "txn" to "project_id", "txn_split" to "project_id", "line" to "project_id", "time_entry" to "project_id"),
         )

@@ -5,6 +5,7 @@ ENV BOOKWATCH_SERVER_ONLY=1
 COPY gradlew build.gradle.kts settings.gradle.kts gradle.properties CHANGELOG.md ./
 COPY gradle gradle
 COPY shared shared
+COPY desk desk
 COPY server server
 RUN sh gradlew --no-daemon :server:installDist
 

@@ -23,6 +23,16 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.datetime.Clock
 
+/**
+ * Lets only one thread write at a time, for a database driver that would let two begin and then fail one of them.
+ * Android's does this by itself. The same thread may take several turns inside each other.
+ */
+interface Turns {
+    fun <R> take(block: () -> R): R
+
+    object None : Turns { override fun <R> take(block: () -> R): R = block() }
+}
+
 /** What a row still has to tell the server. */
 class Dirty(val table: TableDef<*>, val row: Entity, val columns: Set<String>?, val version: Long, val mutation: String)
 
@@ -30,7 +40,7 @@ class Dirty(val table: TableDef<*>, val row: Entity, val columns: Set<String>?, 
  * The phone's database. All reads and writes go through here, network or not. Every write remembers which columns
  * changed, so sync can send just those and two people changing different things never overwrite each other.
  */
-class Store(private val driver: SqlDriver, private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() }) {
+class Store(private val driver: SqlDriver, private val turns: Turns = Turns.None, private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() }) {
     private val transacter = object : TransacterImpl(driver) {}
     private val changed = MutableSharedFlow<Set<String>>(extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val changes: SharedFlow<Set<String>> get() = changed
@@ -54,9 +64,11 @@ class Store(private val driver: SqlDriver, private val now: () -> Long = { Clock
         )
         exec("CREATE TABLE IF NOT EXISTS _carry (company_id TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, amount INTEGER NOT NULL, PRIMARY KEY (company_id, kind, key))")
         exec("CREATE TABLE IF NOT EXISTS _file (id TEXT NOT NULL PRIMARY KEY, company_id TEXT NOT NULL, here INTEGER NOT NULL DEFAULT 0, uploaded INTEGER NOT NULL DEFAULT 0, viewed_at INTEGER NOT NULL DEFAULT 0)")
+        var before = 0; var grown = 0
         Tables.all.forEach { t ->
             val have = rows("PRAGMA table_info(\"${t.name}\")", emptyList(), listOf(ColType.Number, ColType.Text)).map { it[1] as String }.toSet()
             val columns = TableDef.SYSTEM + t.columns
+            if (have.isEmpty()) grown++ else { before++; if (columns.any { it.name !in have }) grown++ }
             if (have.isEmpty()) {
                 exec(
                     "CREATE TABLE \"${t.name}\" (" + columns.joinToString(", ") { "\"${it.name}\" ${sql(it.type, it.nullable, it.default)}" } +
@@ -69,6 +81,8 @@ class Store(private val driver: SqlDriver, private val now: () -> Long = { Clock
             }
             Tables.indexed[t.name].orEmpty().forEach { exec("CREATE INDEX IF NOT EXISTS \"${t.name}_$it\" ON \"${t.name}\"(\"$it\")") }
         }
+        // The version before this one left out what it didn't know, so everything is fetched once more.
+        if (before > 0 && grown > 0) exec("UPDATE _link SET cursor = 0")
     }
 
     private fun sql(type: ColType, nullable: Boolean, default: Any?): String {
@@ -80,7 +94,7 @@ class Store(private val driver: SqlDriver, private val now: () -> Long = { Clock
     // ---- Raw access
 
     fun exec(sql: String, args: List<Any?> = emptyList()) {
-        driver.execute(null, sql, args.size) { args.forEachIndexed { i, a -> bind(i, a) } }.value
+        turns.take { driver.execute(null, sql, args.size) { args.forEachIndexed { i, a -> bind(i, a) } }.value }
     }
 
     private fun app.cash.sqldelight.db.SqlPreparedStatement.bind(i: Int, a: Any?) = when (a) {
@@ -110,9 +124,11 @@ class Store(private val driver: SqlDriver, private val now: () -> Long = { Clock
     fun <R> tx(block: () -> R): R {
         if (driver.currentTransaction() != null) return block()
         var names: Set<String> = emptySet()
-        val result = transacter.transactionWithResult {
-            touched = HashSet()
-            try { block().also { names = touched!!.toSet() } } finally { touched = null }
+        val result = turns.take {
+            transacter.transactionWithResult {
+                touched = HashSet()
+                try { block().also { names = touched!!.toSet() } } finally { touched = null }
+            }
         }
         if (names.isNotEmpty()) changed.tryEmit(names)
         return result
