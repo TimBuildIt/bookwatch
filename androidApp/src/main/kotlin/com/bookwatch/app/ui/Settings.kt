@@ -52,7 +52,7 @@ fun MoreTab(rights: Rights) {
     val nav = LocalNav.current
     @Composable fun go(title: String, detail: String, show: Boolean = true, page: @Composable () -> Unit) { if (show) { ListRow(title, detail, edge = MaterialTheme.colorScheme.secondary, modifier = Modifier.clickable { nav.open(page) }); HorizontalDivider() } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        go("Summary", "Income, spending, profit and hours, with charts", rights.view(Area.Money)) { SummaryPage() }
+
         go("Customers", "With their projects and work orders", rights.view(Area.Contacts)) { CustomersPage() }
         go("Projects", "What something cost", rights.view(Area.Projects)) { ProjectsPage() }
         go("Purchasing", "Purchase orders, goods receipts, purchase invoices, suppliers", rights.view(Area.Purchasing)) { PurchasingPage() }
@@ -156,6 +156,10 @@ fun SettingsPage() = PlainPage("Settings") { pad ->
         Section("Notifications") {
             Switch2("Show the running timer", s.timerNotification) { v -> core.settings.update { it.copy(timerNotification = v) } }
             Switch2("Remind me of what is due", s.reminders) { v -> core.settings.update { it.copy(reminders = v) } }
+        }
+        Section("New versions") {
+            Switch2("Check for new versions", s.checkUpdates) { v -> core.settings.update { it.copy(checkUpdates = v) } }
+            Note("Asks GitHub when the app opens, at most once a day. Nothing about you or your books is sent. This is for this phone only; a server has its own switch in the settings of its web page.")
         }
         if (admins.own(Area.Purchasing)) Section("Receipts folder") {
             Note(s.receiptFolder?.let { "Pictures and PDFs in “${Uri.decode(it).substringAfterLast(':')}” are read for ${co.name(s.receiptCompany.orEmpty())} when you open Receipts. The files stay where they are." } ?: "Pick a folder on this phone, like the one your scanner app saves to. New pictures and PDFs in it are then read when you open Receipts.")
@@ -318,13 +322,17 @@ private fun UnitsSection(c: Company) {
     }
 }
 
+@Composable
+private fun Explained(title: String, text: String) { Text(title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold); Note(text) }
+
 /** Cash or accrual, with a warning before it changes. */
 @Composable
 private fun AccountingSection(c: Company) {
     val core = LocalCore.current; var asking by remember { mutableStateOf<Accounting?>(null) }; val now = Accounting.of(c)
     Section("Accounting") {
         Setting("Income and spending count as", Accounting.entries.map { it to it.label }, now) { if (it != now) asking = it }
-        Note(now.hint)
+        Accounting.entries.forEach { Explained(it.label, it.hint) }
+        Explained("Example", Accounting.EXAMPLE); Explained("Which one?", Accounting.CHOOSING)
     }
     asking?.let { to ->
         ConfirmDeleteDialog("Switch to ${to.label.lowercase()} accounting?", Accounting.warning(to), { asking = null; core.act({ core.say("${to.label} accounting is on.") }) { core.store.get(Tables.company, c.id)?.let { it.accounting = to.key; core.store.save(it) } } }, { asking = null }, "Switch")
@@ -335,10 +343,15 @@ private fun AccountingSection(c: Company) {
 @Composable
 private fun YearsSection(c: Company) {
     val core = LocalCore.current; var asking by remember { mutableStateOf<Int?>(null) }
-    val closed = ClosedYears.parse(c.closedYears); val now = todayIso().take(4).toInt()
+    val closed = ClosedYears.parse(c.closedYears)
+    val years by load("company", "document", "txn", "stock_move", "asset_event", "time_entry", key = c.id) { it.store.yearsToClose(c.id, todayIso(), zone) }
+    val onServer = once("onServer${c.id}") { it.store.link(c.id)?.connectionId != null } == true
     Section("Closed years") {
         Note("Nobody can change the invoices, money, time and stock of a closed year. Invoices from it can still be paid. If you find a mistake, unlock the year, correct it, and close it again.")
-        ((now - 7 until now) + closed).distinct().sortedDescending().forEach { y ->
+        val none = years?.isEmpty() == true
+        if (onServer) Note((if (none) "There is nothing from a finished year here. " else "") + "Years this phone no longer keeps can be closed on the web page.", Modifier.padding(top = 8.dp))
+        else if (none) Note("No finished year has anything in it yet. Once one does, you can close it here.", Modifier.padding(top = 8.dp))
+        years.orEmpty().forEach { y ->
             ListRow("$y", if (y in closed) "Closed" else "Open", if (y in closed) "Unlock" else "Close", edge = if (y in closed) MaterialTheme.colorScheme.primary else null, endColor = MaterialTheme.colorScheme.secondary, modifier = Modifier.clickable { asking = y })
         }
     }

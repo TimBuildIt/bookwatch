@@ -60,7 +60,7 @@ import kotlinx.serialization.KSerializer
 import org.slf4j.LoggerFactory
 import java.io.File
 
-const val VERSION = "0.4.0"
+const val VERSION = "0.5.0"
 private const val MAX_JSON = 32L * 1024 * 1024
 private val log = LoggerFactory.getLogger("bookwatch")
 
@@ -180,7 +180,11 @@ fun Application.api(s: Server) {
 
             post("/links") { val u = user(call); val q = call.read(LinkRequest.serializer(), 10_000); io { s.remotes.link(u, q) }; call.send(Session.serializer(), io { s.db.tx { c -> s.auth.describe(c, u.id) } }) }
             delete("/links/{company}") { val u = user(call); val c = call.company; io { s.remotes.unlink(u, c) }; call.ok() }
-            get("/updates") { val u = user(call); call.send(com.bookwatch.shared.sync.UpdateInfo.serializer(), s.updates.info(u.admin, call.request.queryParameters["now"] == "1")) }
+            get("/updates") { val u = user(call); call.send(com.bookwatch.shared.sync.UpdateInfo.serializer(), s.updates.info(u.admin, call.request.queryParameters["now"] == "1", io { s.db.setting("update_check") } != "off")) }
+            put("/updates") {
+                val u = user(call); if (!u.admin) throw Refused(403, "Only someone in charge of this server can change that.")
+                val q = call.read(com.bookwatch.shared.sync.UpdateChoice.serializer(), 1_000); io { s.db.setSetting("update_check", if (q.auto) "on" else "off") }; call.ok()
+            }
             post("/desk/{action}") {
                 val u = user(call); val q = call.read(kotlinx.serialization.json.JsonObject.serializer())
                 val answer = withContext(Dispatchers.IO) { s.desks.of(u).act(call.parameters["action"]!!, q, call.request.header("X-Zone")) }

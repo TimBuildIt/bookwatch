@@ -13,6 +13,7 @@ import com.bookwatch.shared.domain.Reports
 import com.bookwatch.shared.domain.TimeBook
 import com.bookwatch.shared.domain.Units
 import com.bookwatch.shared.domain.closeYear
+import com.bookwatch.shared.domain.yearsToClose
 import com.bookwatch.shared.domain.recalculate
 import com.bookwatch.shared.access.Area
 import com.bookwatch.shared.schema.AssetEvent
@@ -269,7 +270,8 @@ class Desk(private val user: User, private val auth: Auth, private val db: Db, h
             documents.setDue(d)
             obj("tax_rate_id" to d.taxRateId, "tax_percent" to d.taxPercent, "due_on" to d.dueOn, "taxable" to lines.associate { it.id to if (it.taxable) 1 else 0 }) to false
         }
-        "accounting" -> any(Accounting.entries.map { mapOf("key" to it.key, "label" to it.label, "hint" to it.hint, "warning" to Accounting.warning(it)) }) to false
+        "accounting" -> obj("ways" to Accounting.entries.map { mapOf("key" to it.key, "label" to it.label, "hint" to it.hint, "warning" to Accounting.warning(it)) }, "example" to Accounting.EXAMPLE, "choosing" to Accounting.CHOOSING) to false
+        "years" -> any(store.yearsToClose(need(Tables.company, q.str("company")).id, today(), zone)) to false
         "units" -> need(Tables.company, q.str("company")).let { c -> any(Units.entries.map { mapOf("key" to it.key, "label" to it.label, "hint" to it.hint, "warning" to it.warning(c)) }) to false }
         "setUnits" -> {
             val c = need(Tables.company, q.str("company"))

@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -58,8 +59,9 @@ private class Month(val from: LocalDate, val income: Long, val spending: Long)
 private class Sums(val money: MoneySummary, val months: List<Month>, val spendingBy: List<Pair<String, Long>>, val incomeBy: List<Pair<String, Long>>, val worked: kotlin.time.Duration, val earned: Long, val owed: Long, val owe: Long, val basis: String)
 private const val NOW = 40
 
+/** Home's statistics of a month or a year: income, spending, profit and hours, with charts. Swiping sideways goes back through earlier ones. */
 @Composable
-fun SummaryPage() {
+fun Statistics() {
     val core = LocalCore.current; val co = LocalCompanies.current; val scope = rememberCoroutineScope(); val context = androidx.compose.ui.platform.LocalContext.current
     var kind by remember { mutableStateOf(PeriodKind.Year) }
     var only by remember { mutableStateOf<String?>(null) }
@@ -77,8 +79,10 @@ fun SummaryPage() {
             top(false) { it.category }, top(true) { f -> f.partyId?.let { parties[it] } ?: f.category }, sheet.worked(a, b), sheet.amount(a, b) ?: 0, c.reports.open(list, DocType.INVOICE).sumOf { it.second }, c.reports.open(list, DocType.BILL).sumOf { it.second }, c.reports.basis(list),
         )
     }
-    PlainPage("Summary", actions = {
-        TextButton({
+    Column {
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Statistics", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            TextButton({
             core.act({ i: android.content.Intent -> context.startActivity(i) }) {
                 val s = sums(core, from, to)
                 // A name that starts like a formula would run in a spreadsheet, so it gets a quote in front.
@@ -87,22 +91,23 @@ fun SummaryPage() {
                 val text = (listOf("Kind,Name,Amount") + s.incomeBy.map { "Income,${q(it.first)},${n(it.second)}" } + s.spendingBy.map { "Spending,${q(it.first)},${n(it.second)}" } + "Result,Profit,${n(s.money.profit)}" + "Owed on,Sales tax,${n(s.money.salesTax)}").joinToString("\r\n")
                 core.reader.openWith("BookWatch ${periodTitle(kind, from, to)}.csv", "text/csv", text.encodeToByteArray(), true)
             }
-        }) { Text("CSV") }
-    }) { pad ->
-        Column(Modifier.padding(pad)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            }) { Text("CSV") }
+        }
+        Column {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Earlier") }
                 Text(periodTitle(kind, from, to), Modifier.weight(1f), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 IconButton({ scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }, enabled = pager.currentPage < last) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Later") }
                 listOf(PeriodKind.Month, PeriodKind.Year).forEach { k -> FilterChip(kind == k, { kind = k }, { Text(k.name) }, Modifier.padding(start = 4.dp)) }
             }
-            if (co.several) ChipRow(contentPadding = 12.dp) { FilterMenuChip("Company", co.list.map { PickerOption(it.id, it.name) }, only, { only = it }, "All companies") }
+            if (co.several) ChipRow { FilterMenuChip("Company", co.list.map { PickerOption(it.id, it.name) }, only, { only = it }, "All companies") }
             key(kind) {
-                HorizontalPager(pager, Modifier.weight(1f), flingBehavior = rememberPeriodFling(pager, kind)) { page ->
+                HorizontalPager(pager, Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, pageSpacing = 12.dp, flingBehavior = rememberPeriodFling(pager, kind)) { page ->
                     val (a, b) = periodAt(core, kind, page - last)
-                    val s by load("txn", "txn_split", "document", "line", "category", "party", "time_entry", "time_pause", key = a to only) { sums(it, a, b) }
-                    val v = s ?: return@HorizontalPager Loading()
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    val s by load("txn", "txn_split", "document", "line", "category", "party", "time_entry", "time_pause", "company", "_link", key = a to companies) { sums(it, a, b) }
+                    // As tall as what comes, about, so the page doesn't jump while it is worked out.
+                    val v = s ?: return@HorizontalPager Box(Modifier.fillMaxWidth().height(700.dp)) { Loading() }
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                         Tiles(Tile(co.cash(v.money.income), "Income"), Tile(co.cash(v.money.spending), "Spending"), Tile(co.cash(v.money.profit), if (v.money.profit < 0) "Loss" else "Profit", v.money.profit < 0), Tile(co.cash(v.money.salesTax), "Sales tax"), Tile(v.worked.formatHm(), "Worked"), Tile(co.cash(v.earned), "Worth of work"), Tile(co.cash(v.owed), "Customers owe us"), Tile(co.cash(v.owe), "We owe suppliers"))
                         if (kind == PeriodKind.Year) Section("Per month") { MonthChart(v.months) }
                         Section("Where the money went") { Bars(v.spendingBy, chartColors().spending) }

@@ -17,7 +17,7 @@ This is version 0.1, the first one. Keep backups, and try it out before you rely
 | **Inventory** | Items with sizes, weights, part numbers, price and part number per supplier, markup, stock on hand |
 | **Vehicles and assets** | Fuel and mpg (or liters per 100 km), service intervals by distance or date, repairs, insurance, registration, inspection, property tax, warranties, pictures |
 | **Projects** | Group work orders and expenses to see what something really cost |
-| **Summary** | Income, spending, profit, sales tax and hours per month and year, with charts and CSV |
+| **Statistics** | On Home: income, spending, profit, sales tax and hours per month and year, with charts and CSV |
 | **Companies** | Several companies on one server, several servers in one app, and what each person may see or change |
 
 Time you record for someone else's company can be copied into your own as well. If you link their server to yours, one
@@ -92,8 +92,8 @@ The app refuses to sign in to an address outside your home that isn't HTTPS.
 
 ### Updating, backing up, restoring
 
-The web page says when a newer version is out. It asks GitHub once a day; `UPDATE_CHECK: "off"` under `environment` stops
-that. To update, pull the newest image and restart the app.
+The web page says when a newer version is out. It asks GitHub once a day. You can turn that off in its settings, or
+for good with `UPDATE_CHECK: "off"` under `environment`. To update, pull the newest image and restart the app.
 
 See [docs/BACKUP.md](docs/BACKUP.md). Snapshots alone are not a safe backup of a running database.
 

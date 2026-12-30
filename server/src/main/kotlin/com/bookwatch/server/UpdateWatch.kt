@@ -11,7 +11,7 @@ import org.slf4j.LoggerFactory
 
 /**
  * Asks GitHub for new versions, at most once a day, and only when someone in charge of the server has its page open.
- * UPDATE_CHECK=off keeps it from ever asking.
+ * The switch in the settings turns that off; the button there still asks. UPDATE_CHECK=off keeps it from ever asking.
  */
 class UpdateWatch(private val enabled: Boolean, private val now: () -> Long = System::currentTimeMillis, private val fetch: suspend () -> List<Release>) {
     private val log = LoggerFactory.getLogger("bookwatch.updates")
@@ -21,9 +21,10 @@ class UpdateWatch(private val enabled: Boolean, private val now: () -> Long = Sy
     private var newer = emptyList<Release>()
     private var problem: String? = null
 
-    /** [ask] is false for people who couldn't update the server anyway; [force] is the "Check now" button. */
-    suspend fun info(ask: Boolean, force: Boolean): UpdateInfo {
-        if (!enabled || !ask) return UpdateInfo(VERSION, versions, emptyList(), false, null)
+    /** [ask] is false for people who couldn't update the server anyway; [force] is the button in the settings; [auto] is the switch there. */
+    suspend fun info(ask: Boolean, force: Boolean, auto: Boolean = true): UpdateInfo {
+        if (!enabled || !ask) return UpdateInfo(VERSION, versions, emptyList(), false, false, null)
+        if (!auto && !force) return UpdateInfo(VERSION, versions, emptyList(), true, false, null)
         return one.withLock {
             if (force || now() >= next) try {
                 newer = Updates.newer(withTimeout(10_000) { fetch() }, VERSION)
@@ -35,7 +36,7 @@ class UpdateWatch(private val enabled: Boolean, private val now: () -> Long = Sy
                 problem = "GitHub can't be reached from this server right now."
                 next = now() + HOUR
             }
-            UpdateInfo(VERSION, versions, newer, true, problem)
+            UpdateInfo(VERSION, versions, newer, true, auto, problem)
         }
     }
 

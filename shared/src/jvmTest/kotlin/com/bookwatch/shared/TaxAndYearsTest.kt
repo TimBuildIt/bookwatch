@@ -3,6 +3,7 @@ package com.bookwatch.shared
 import com.bookwatch.shared.domain.BookException
 import com.bookwatch.shared.domain.LaborLines
 import com.bookwatch.shared.domain.closeYear
+import com.bookwatch.shared.domain.yearsToClose
 import com.bookwatch.shared.schema.DocType
 import com.bookwatch.shared.schema.LineKind
 import com.bookwatch.shared.schema.TaxRate
@@ -110,6 +111,25 @@ class TaxAndYearsTest {
         store.closeYear(company, 2026, false, today)
         store.save(store.get(Tables.txn, gas.id)!!.apply { amountCents = 3500 })
         assertEquals(3500, store.get(Tables.txn, gas.id)!!.amountCents)
+    }
+
+    @Test
+    fun onlyFinishedYearsWithSomethingInThemCanBeClosed(): Unit = with(w) {
+        fun years() = store.yearsToClose(company, "2027-01-10", kotlinx.datetime.TimeZone.UTC)
+        assertEquals(emptyList(), years())
+        // A quote doesn't belong to a year, this year isn't over, and what was deleted doesn't count.
+        documents.save(documents.new(company, DocType.QUOTE) { partyId = customer.id; date = "2021-05-01" }, listOf(line("Pipe", 1000, 1)))
+        books.save(Tables.txn.new(company) { date = "2027-01-02"; amountCents = 5; accountId = bank }, emptyList())
+        val gone = Tables.txn.new(company) { date = "2020-01-02"; amountCents = 5; accountId = bank }.also { books.save(it, emptyList()) }
+        books.delete(store.get(Tables.txn, gone.id)!!)
+        assertEquals(emptyList(), years())
+        books.save(Tables.txn.new(company) { date = "2024-03-02"; amountCents = 5; accountId = bank }, emptyList())
+        documents.save(documents.new(company, DocType.INVOICE) { partyId = customer.id; date = "2025-05-01" }, listOf(line("Pipe", 1000, 1)))
+        worked(null, 14, 8, 10)
+        assertEquals(listOf(2026, 2025, 2024), years())
+        // A closed year stays in the list, or nobody could unlock it.
+        store.closeYear(company, 2019, true, "2027-01-10")
+        assertEquals(listOf(2026, 2025, 2024, 2019), years())
     }
 
     /** The server would refuse what was changed before the year was closed but sent after it. */

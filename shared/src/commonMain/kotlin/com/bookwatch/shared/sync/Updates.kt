@@ -17,9 +17,15 @@ import kotlinx.serialization.json.jsonPrimitive
 @Serializable
 data class Release(val version: String, val notes: List<String>, val page: String? = null, val apk: String? = null)
 
-/** What the server tells its web page: [versions] it knows from its own changelog, and [newer] ones that are out. */
+/**
+ * What the server tells its web page: [versions] it knows from its own changelog, and [newer] ones that are out.
+ * [checks] is whether it may ask GitHub at all, [auto] whether it does so by itself once a day.
+ */
 @Serializable
-data class UpdateInfo(val version: String, val versions: List<Release>, val newer: List<Release>, val checks: Boolean, val problem: String?)
+data class UpdateInfo(val version: String, val versions: List<Release>, val newer: List<Release>, val checks: Boolean, val auto: Boolean, val problem: String?)
+
+@Serializable
+data class UpdateChoice(val auto: Boolean)
 
 /** New versions and what changed in earlier ones. Asking GitHub sends nothing about the person or their books. */
 object Updates {

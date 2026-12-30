@@ -74,7 +74,7 @@ const pages = {};
 
 /** New versions: what they bring, and how the server gets them. A container can't replace itself. */
 const notes = (r) => el('ul', {}, r.notes.map((n) => el('li', { textContent: n })));
-const newer = (u, more) => card(`BookWatch ${u.newer[0].version} is available`, el('p', { textContent: `This server runs ${u.version}. In TrueNAS, open Apps, pull the newest image for BookWatch and restart it; with Docker, run “docker compose pull” and “docker compose up -d”. Your books stay as they are. Then update the app on your phones.` }),
+const newer = (u, more) => card(`BookWatch ${u.newer[0].version} is available`, el('p', { textContent: `This server runs ${u.version}. In TrueNAS, open Apps, BookWatch, Edit and press Save; the YAML needs the line “pull_policy: always” under “image” for that. With Docker, run “docker compose pull” and “docker compose up -d”. Your books stay as they are. Then update the app on your phones.` }),
   u.newer.map((r) => [u.newer.length > 1 ? el('b', { textContent: 'Version ' + r.version }) : null, notes(r)]), more || null);
 /** Doesn't hold up the page: GitHub may be slow or out of reach. */
 function newsSlot() {
@@ -102,8 +102,12 @@ pages.home = async () => {
     const seeMoney = can('sales');
     out.push(el('div.tiles', {}, [[a, 'Today'], [b, 'This week'], [c, 'This year']].map(([v, t]) => tile(hours(v[0]), t + (seeMoney && v[1] ? ' · ' + money(v[1]) : '')))));
   }
-  const due = await desk('reminders');
-  if (due.length) out.push(card('To do and coming up', el('table', {}, due.map((r) => el('tr.open', { onclick: () => openRow(r.table, r.id) }, el('td', {}, el('b', { textContent: r.title }), el('div.small.dim', { textContent: r.detail })), el('td.num', {}, r.overdue ? tag('late', 'Late') : ''))))));
+  const due = await desk('reminders'), few = 5;
+  if (due.length) {
+    const list = el('table'), draw = (all) => list.replaceChildren(...(all ? due : due.slice(0, few)).map((r) => el('tr.open', { onclick: () => openRow(r.table, r.id) }, el('td', {}, el('b', { textContent: r.title }), el('div.small.dim', { textContent: r.detail })), el('td.num', {}, r.overdue ? tag('late', 'Late') : '')))); draw(false);
+    out.push(card('To do and coming up', list, due.length > few ? btn('plain', `Show all ${due.length}`, (e) => { draw(true); e.currentTarget.remove(); }) : null));
+  }
+  if (can('money')) out.push(...await statistics());
   if (can('work')) {
     const open = (await rows('document', { type: 'work_order' })).filter((d) => !['invoiced', 'cancelled'].includes(d.status));
     out.push(card('Open work orders', open.length ? el('table', {}, open.map((d) => el('tr.open', { onclick: () => go('#/doc/' + d.id) }, el('td', { textContent: d.number }), el('td', { textContent: d.title }), el('td', { textContent: parties[d.party_id]?.name || '' }), el('td.num', {}, tag(d.status, DOC.work_order.status[d.status]))))) : el('p.dim', { textContent: 'None. Start one with “New work order”.' })));
@@ -149,18 +153,25 @@ pages.time = async () => {
   out.push(head('Time', can('time', 'own') ? btn('go', '+ Add time', () => editTime()) : null), stepper(period));
   const secs = (d) => d.unbilled + d.invoiced + d.paid;
   out.push(el('div.tiles', {}, tile(hours(sheet.days.reduce((s, d) => s + secs(d), 0)), 'Worked'), seeMoney ? [tile(money(sheet.days.reduce((s, d) => s + d.cents, 0)), 'Worth'), tile(hours(sheet.days.reduce((s, d) => s + d.unbilled, 0)), 'Not invoiced yet')] : null));
-  if (period.kind === 'month') {
-    const by = Object.fromEntries(sheet.days.map((d) => [d.date, d])), lead = (from.getDay() + 6) % 7;
-    const cells = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n) => el('div.name', { textContent: n }));
-    for (let i = 0; i < lead; i++) cells.push(el('div.name'));
-    for (let d = new Date(from); d < to; d.setDate(d.getDate() + 1)) {
-      const iso = isoDay(d), t = by[iso];
-      const color = t ? (t.unbilled ? 'var(--unbilled)' : t.invoiced ? 'var(--invoiced)' : 'var(--paid)') : 'transparent';
-      cells.push(el('div' + (iso === today() ? '.today' : '') + (iso === dayPicked ? '.on' : ''), { style: `border-bottom-color:${color}`, onclick: () => { dayPicked = dayPicked === iso ? null : iso; render(); } }, el('b', { textContent: d.getDate() }), t && secs(t) ? hours(secs(t)) : ''));
+  const year = period.kind === 'year', KINDS = ['unbilled', 'invoiced', 'paid'];
+  if (dayPicked && (year || dayPicked < isoDay(from) || dayPicked >= isoDay(to))) dayPicked = null;
+  {
+    // Under the hours: how much of them is not invoiced, invoiced and paid.
+    const cell = (cls, name, t, label, onclick) => el('div' + cls, { role: 'button', tabIndex: 0, 'aria-label': `${label}: ${hours(secs(t))}`, onclick, onkeydown: (e) => { if (e.key === 'Enter') onclick(); } }, el('b', { textContent: name }), secs(t) ? hours(secs(t)) : '', el('span.split', {}, KINDS.filter((k) => t[k]).map((k) => el('i', { style: `flex-grow:${t[k]};background:var(--${k})` }))));
+    const none = { unbilled: 0, invoiced: 0, paid: 0 }, cells = [];
+    if (year) for (let m = 0; m < 12; m++) {
+      const a = new Date(from.getFullYear(), m, 1), key = isoDay(a).slice(0, 7), t = { ...none };
+      sheet.days.filter((d) => d.date.startsWith(key)).forEach((d) => KINDS.forEach((k) => { t[k] += d[k]; }));
+      cells.push(cell(today().startsWith(key) ? '.today' : '', a.toLocaleDateString(undefined, { month: 'short' }), t, a.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }), () => { period.kind = 'month'; period.at = a; render(); }));
+    } else {
+      const by = Object.fromEntries(sheet.days.map((d) => [d.date, d]));
+      cells.push(...['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n) => el('div.name', { textContent: n })));
+      for (let i = 0; i < (from.getDay() + 6) % 7; i++) cells.push(el('div.name'));
+      for (let d = new Date(from); d < to; d.setDate(d.getDate() + 1)) { const iso = isoDay(d); cells.push(cell((iso === today() ? '.today' : '') + (iso === dayPicked ? '.on' : ''), d.getDate(), by[iso] || none, day(iso), () => { dayPicked = dayPicked === iso ? null : iso; render(); })); }
     }
-    out.push(card('', el('div.cal', {}, cells), seeMoney ? el('div.legend', { style: 'margin-top:8px' }, [['--unbilled', 'Not invoiced'], ['--invoiced', 'Invoiced'], ['--paid', 'Paid']].map(([c, t]) => el('span', {}, el('i', { style: `background:var(${c})` }), t))) : null));
+    out.push(card('', el('div.cal' + (year ? '.year' : ''), {}, cells), seeMoney ? el('div.legend', { style: 'margin-top:8px' }, [['--unbilled', 'Not invoiced'], ['--invoiced', 'Invoiced'], ['--paid', 'Paid']].map(([c, t]) => el('span', {}, el('i', { style: `background:var(${c})` }), t))) : null));
   }
-  const data = sheet.entries.filter((e) => period.kind !== 'month' || !dayPicked || isoDay(new Date(e.row.start_at)) === dayPicked).map((e) => ({ ...e, ...{ company_id: e.row.company_id } }));
+  const data = sheet.entries.filter((e) => !dayPicked || isoDay(new Date(e.row.start_at)) === dayPicked).map((e) => ({ ...e, ...{ company_id: e.row.company_id } }));
   const label = { unbilled: 'Not invoiced', invoiced: 'Invoiced', paid: 'Paid' };
   out.push(table('time', data, [
     seeMoney ? { name: '', get: () => '', show: (e) => (e.row.invoice_id || !e.row.end_at ? '' : el('input', { type: 'checkbox', 'aria-label': 'Select', onclick: (x) => x.stopPropagation(), onchange: (x) => { if (x.target.checked) picked.add(e.row.id); else picked.delete(e.row.id); bill.disabled = !picked.size; bill.textContent = picked.size ? `Invoice ${picked.size} selected` : 'Invoice'; } })) } : null,
@@ -511,18 +522,18 @@ pages.project = async (id) => {
     card('Work orders, quotes, invoices', el('table', {}, f.documents.map((d) => el('tr.open', { onclick: () => go('#/doc/' + d.id) }, el('td', { textContent: `${DOC[d.type].one} ${d.number}` }), el('td', { textContent: d.title }), el('td', {}, tag(d.status, DOC[d.type].status[d.status])), el('td.num', { textContent: d.total_cents ? cash(d, d.total_cents) : '' }))))), seeMoney ? card('Income and expenses', el('table', {}, f.txns.map((t) => el('tr.open', { onclick: () => editTxn(t) }, el('td', { textContent: day(t.date) }), el('td', { textContent: pts[t.party_id]?.name || '' }), el('td', { textContent: t.memo }), el('td.num', { textContent: cash(t, signed(t)) }))))) : null, await files('project', p, can('projects', 'edit', p.company_id))];
 };
 
-// ---- Summary
+// ---- Statistics, on Home
 const sumPeriod = { kind: 'year', at: new Date() };
-pages.summary = async () => {
+async function statistics() {
   const [from, to] = span(sumPeriod), s = await desk('summary', { from: isoDay(from), to: isoDay(to) });
-  return [head('Summary', btn('', 'Save as CSV', () => {
+  return [el('div.head', {}, el('h2.grow', { textContent: 'Statistics' }), btn('', 'Save as CSV', () => {
     const q = (v) => `"${String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`, n = (c) => (c / 100).toFixed(2);
     const text = [['Kind', 'Name', 'Amount'], ...s.incomeBy.map((x) => [q('Income'), q(x.name), n(x.cents)]), ...s.spendingBy.map((x) => [q('Spending'), q(x.name), n(x.cents)]), [q('Result'), q('Profit'), n(s.profit)], [q('Owed on'), q('Sales tax'), n(s.tax)]].map((r) => r.join(',')).join('\r\n');
     el('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/csv' })), download: `BookWatch ${span(sumPeriod)[2]}.csv` }).click();
   })), stepper(sumPeriod, ['month', 'year']),
   el('div.tiles', {}, tile(money(s.income), 'Income'), tile(money(s.spending), 'Spending'), tile(money(s.profit), s.profit < 0 ? 'Loss' : 'Profit'), tile(money(s.tax), 'Sales tax'), tile(hours(s.seconds), 'Worked'), tile(money(s.earned), 'Worth of work'), tile(money(s.owedToUs), 'Customers owe us'), tile(money(s.weOwe), 'We owe suppliers')),
   sumPeriod.kind === 'year' ? card('Per month', monthChart(s.months)) : null, el('div.two', {}, card('Where the money went', bars(s.spendingBy, true)), card('Where it came from', bars(s.incomeBy))), el('p.dim', { textContent: s.basis })];
-};
+}
 
 // ---- Settings
 let checkNow = false;
@@ -547,9 +558,8 @@ pages.settings = async () => {
     out.push(card(title, el('table', {}, (await rows(t, null, true)).filter((r) => r.company_id === c).map((r) => el('tr.open', { onclick: () => open(r) }, el('td', { textContent: r.name }), el('td.num', { textContent: show(r) })))), btn('plain', '+ Add', () => open(t === 'rate' ? { company_id: c, overtime_percent: 150 } : { company_id: c, tax_materials: 1 }))));
   }
   if (c && can('admin', 'edit', c)) {
-    const closed = new Set(((await names('company'))[c].closed_years || '').split(',').filter(Boolean).map(Number)), now = new Date().getFullYear();
-    const years = [...new Set([...Array.from({ length: 7 }, (_, i) => now - 1 - i), ...closed])].sort((a, b) => b - a);
-    const own = (await names('company'))[c], ways = await desk('accounting'), way = { accounting: own.accounting || 'cash' }, hint = el('p.dim', { textContent: ways.find((w) => w.key === way.accounting).hint });
+    const own = (await names('company'))[c], closed = new Set((own.closed_years || '').split(',').filter(Boolean).map(Number)), years = await desk('years', { company: c });
+    const { ways, example, choosing } = await desk('accounting'), way = { accounting: own.accounting || 'cash' };
     const measures = await desk('units', { company: c }), measure = { units: own.units || 'imperial' };
     out.push(card('Units', field({ k: 'units', label: 'Distance and fuel', type: 'select', options: () => measures.map((u) => [u.key, u.label]) }, measure, async () => {
       const to = measures.find((u) => u.key === measure.units);
@@ -560,8 +570,8 @@ pages.settings = async () => {
       const to = ways.find((w) => w.key === way.accounting);
       if (confirm(`Switch ${own.name} to ${to.label.toLowerCase()} accounting?\n\n${to.warning}`)) { try { await change('save', { table: 'company', row: { id: c, company_id: c, accounting: to.key } }); say('Saved.', true); } catch (e) { say(e.message); } }
       render();
-    }), hint));
-    out.push(card('Closed years', el('p.dim', { textContent: 'Nobody can change the invoices, money, time and stock of a closed year. Invoices from it can still be paid. If you find a mistake, unlock the year, correct it, and close it again.' }), el('table', {}, years.map((y) => el('tr', {}, el('td', {}, el('b', { textContent: y })), el('td', { textContent: closed.has(y) ? 'Closed' : 'Open' }), el('td.num', {}, btn(closed.has(y) ? 'warm' : '', closed.has(y) ? 'Unlock' : 'Close', async () => {
+    }), el('dl.explain', {}, [...ways.map((w) => [w.label, w.hint]), ['Example', example], ['Which one?', choosing]].flatMap(([t, x]) => [el('dt', { textContent: t }), el('dd', { textContent: x })]))));
+    out.push(card('Closed years', el('p.dim', { textContent: 'Nobody can change the invoices, money, time and stock of a closed year. Invoices from it can still be paid. If you find a mistake, unlock the year, correct it, and close it again.' }), years.length ? null : el('p', { textContent: 'No finished year has anything in it yet. Once one does, you can close it here.' }), el('table', {}, years.map((y) => el('tr', {}, el('td', {}, el('b', { textContent: y })), el('td', { textContent: closed.has(y) ? 'Closed' : 'Open' }), el('td.num', {}, btn(closed.has(y) ? 'warm' : '', closed.has(y) ? 'Unlock' : 'Close', async () => {
       if (!confirm(closed.has(y) ? `Unlock ${y}? Its records can then be changed again until you close it.` : `Close ${y}? Its invoices, money, time and stock can’t be changed until you unlock it.`)) return;
       await change('closeYear', { company: c, year: y, close: !closed.has(y) }); render();
     })))))));
@@ -573,7 +583,9 @@ pages.settings = async () => {
   }
   const about = await call('GET', '/updates' + (checkNow ? '?now=1' : '')); const asked = checkNow; checkNow = false;
   if (about.newer.length) out.splice(1, 0, newer(about));
-  out.push(card('About BookWatch ' + about.version, about.checks ? el('div.tools', {}, btn('', 'Look for a new version', () => { checkNow = true; render(); }), el('span.dim', { textContent: about.problem || (about.newer.length ? `Version ${about.newer[0].version} is available.` : asked ? 'You have the newest version.' : 'BookWatch asks GitHub once a day; nothing about you or your books is sent.') })) : null,
+  const sw = { auto: about.auto };
+  out.push(card('About BookWatch ' + about.version, !st.admin ? null : !about.checks ? el('p.dim', { textContent: 'Looking for new versions is turned off with UPDATE_CHECK in the YAML of this server.' }) : el('div', {}, field({ k: 'auto', label: 'Check for new versions once a day', type: 'bool' }, sw, async () => { try { await call('PUT', '/updates', { auto: !!sw.auto }); say('Saved.', true); } catch (e) { say(e.message); } render(); }), el('p.small.dim', { textContent: 'This is for this server. Each phone has its own switch in the settings of the app.' })),
+    about.checks ? el('div.tools', {}, btn('', 'Look for a new version', () => { checkNow = true; render(); }), el('span.dim', { textContent: about.problem || (about.newer.length ? `Version ${about.newer[0].version} is available.` : asked ? 'You have the newest version.' : about.auto ? 'BookWatch asks GitHub once a day; nothing about you or your books is sent.' : 'BookWatch only asks GitHub when you press the button.') })) : null,
     el('h3', { textContent: 'What changed' }), about.versions.map((r, i) => { const d = el('details', {}, el('summary', { textContent: 'Version ' + r.version + (r.version === about.version ? ' (this one)' : '') }), notes(r)); d.open = i === 0; return d; })));
   out.push(card('Account', el('p', { textContent: `Signed in as ${st.username}.` }), el('div.tools', {}, btn('', 'Change password', async () => { if (await dialog('Change password', [{ k: 'current', label: 'Now', type: 'password', need: true }, { k: 'new', label: 'New, at least 10 characters', type: 'password', need: true }], {}, { save: (x) => call('POST', '/password', x) })) say('Changed.', true); }), btn('danger', 'Sign out', async () => { await call('POST', '/logout').catch(() => {}); setToken(null); location.reload(); }))));
   return out;
@@ -618,7 +630,7 @@ async function linkServer() {
 }
 
 // ---- Around the pages
-const MENU = [['#/home', 'Home', () => true], ['#/time', 'Time', () => can('time', 'own')], ['#/work', 'Quotes, orders, invoices', () => can('work') || can('sales')], ['#/money', 'Money', () => can('money')], ['#/receipts', 'Receipts', () => can('purchasing', 'own')], ['#/buy', 'Purchasing', () => can('purchasing')], null, ['#/customers', 'Customers', () => can('contacts')], ['#/suppliers', 'Suppliers', () => can('contacts')], ['#/items', 'Inventory', () => can('inventory')], ['#/assets', 'Vehicles and assets', () => can('assets')], ['#/projects', 'Projects', () => can('projects')], null, ['#/summary', 'Summary', () => can('money')], ['#/settings', 'Settings', () => true]];
+const MENU = [['#/home', 'Home', () => true], ['#/time', 'Time', () => can('time', 'own')], ['#/work', 'Quotes, orders, invoices', () => can('work') || can('sales')], ['#/money', 'Money', () => can('money')], ['#/receipts', 'Receipts', () => can('purchasing', 'own')], ['#/buy', 'Purchasing', () => can('purchasing')], null, ['#/customers', 'Customers', () => can('contacts')], ['#/suppliers', 'Suppliers', () => can('contacts')], ['#/items', 'Inventory', () => can('inventory')], ['#/assets', 'Vehicles and assets', () => can('assets')], ['#/projects', 'Projects', () => can('projects')], null, ['#/settings', 'Settings', () => true]];
 const PARENT = { history: 'settings', doc: 'work', invoice: 'work', asset: 'assets', project: 'projects' };
 let current = '', turn = 0, ticking;
 async function render() {

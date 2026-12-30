@@ -29,12 +29,15 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -188,14 +191,17 @@ private fun HomeTab(rights: Rights) {
             SwipeTotals(PeriodKind.Day, Modifier.weight(1f)); SwipeTotals(PeriodKind.Week, Modifier.weight(1f)); SwipeTotals(PeriodKind.Year, Modifier.weight(1f))
         }
         due.orEmpty().takeIf { it.isNotEmpty() }?.let { list ->
+            var all by rememberSaveable { mutableStateOf(false) }
             Section("To do and coming up") {
-                list.take(12).forEachIndexed { i, r ->
+                // Short, so the statistics below stay in reach.
+                (if (all) list else list.take(FEW)).forEachIndexed { i, r ->
                     if (i > 0) HorizontalDivider()
                     ListRow(r.title, co.with(r.companyId, r.detail), if (r.overdue) "Late" else "", edge = if (r.overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary, endColor = MaterialTheme.colorScheme.error, modifier = Modifier.clickable { openRow(nav, r) })
                 }
-                if (list.size > 12) Note("and ${list.size - 12} more")
+                if (list.size > FEW) TextButton({ all = !all }) { Text(if (all) "Show fewer" else "Show all ${list.size}") }
             }
         }
+        if (rights.view(Area.Money)) Statistics()
         if (rights.view(Area.Work)) Section("Open work orders") {
             orders.orEmpty().take(20).forEachIndexed { i, (d, party) ->
                 if (i > 0) HorizontalDivider()
@@ -205,6 +211,8 @@ private fun HomeTab(rights: Rights) {
         }
     }
 }
+
+private const val FEW = 5
 
 fun openRow(nav: Nav, r: Reminder) = when (r.table) {
     "document" -> nav.open { DocPage(r.id) }

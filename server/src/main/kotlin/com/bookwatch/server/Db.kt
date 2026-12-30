@@ -44,6 +44,10 @@ class Db(url: String, user: String, password: String) : AutoCloseable {
 
     override fun close() = pool.close()
 
+    /** Choices for the whole server, not for one company. */
+    fun setting(name: String): String? = tx { c -> c.query("SELECT value FROM _setting WHERE name = ?", name) { it.getString(1) }.firstOrNull() }
+    fun setSetting(name: String, value: String) { tx { c -> c.run("INSERT INTO _setting (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value", name, value) } }
+
     private fun migrate(c: Connection) {
         // Two servers starting at once must not both change the tables.
         c.query("SELECT pg_advisory_xact_lock(7264001)") { }
@@ -76,6 +80,7 @@ class Db(url: String, user: String, password: String) : AutoCloseable {
     companion object {
         private val SERVER_TABLES = listOf(
             "CREATE TABLE IF NOT EXISTS _migration (n INT PRIMARY KEY)",
+            "CREATE TABLE IF NOT EXISTS _setting (name TEXT PRIMARY KEY, value TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS _user (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, name TEXT NOT NULL, password TEXT NOT NULL, admin BOOLEAN NOT NULL DEFAULT FALSE, created_at BIGINT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS _token (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES _user(id) ON DELETE CASCADE, device TEXT NOT NULL, device_name TEXT NOT NULL, created_at BIGINT NOT NULL, used_at BIGINT NOT NULL)",
             // seq counts every change in one company; a row's version is the count when it last changed.

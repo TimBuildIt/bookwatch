@@ -1,5 +1,16 @@
 # Changes
 
+## 0.5.0
+
+- Statistics are on Home now: income, spending, profit, hours and the charts, per month or year. The Summary page is gone
+- Settings explains what cash and accrual accounting mean, with an example
+- Closed years only lists finished years that have something in them, instead of always the last seven
+- The Time page on the web shows a calendar for the week and the year too, like the app. Click a month to open it
+- A switch to turn off checking for new versions, in the app's settings and on the web page
+- The update message explains how to update on TrueNAS so that it really gets the new version
+
+Update the server first, then the app.
+
 ## 0.4.0
 
 - BookWatch tells you when a newer version is out: the app when you open it, the web page on Home for whoever is in charge of the server. It asks GitHub at most once a day and can be turned off

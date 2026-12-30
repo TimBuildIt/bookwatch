@@ -1,6 +1,7 @@
 package com.bookwatch.shared.domain
 
 import com.bookwatch.shared.access.Values
+import com.bookwatch.shared.schema.ColType
 import com.bookwatch.shared.schema.Company
 import com.bookwatch.shared.schema.DocType
 import com.bookwatch.shared.schema.TableDef
@@ -60,6 +61,15 @@ object ClosedYears {
 
     private const val HOUR = 3_600_000L
     private fun yearAt(ms: Long) = Instant.fromEpochMilliseconds(ms).toLocalDateTime(TimeZone.UTC).year
+}
+
+/** The years that can be closed or unlocked, newest first: finished ones with something in them, and those already closed. */
+fun Store.yearsToClose(company: String, today: String, zone: TimeZone = TimeZone.currentSystemDefault()): List<Int> {
+    val closed = ClosedYears.parse(get(Tables.company, company)?.closedYears.orEmpty())
+    fun dates(table: String, where: String = "1=1") = rows("SELECT DISTINCT substr(date, 1, 4) FROM \"$table\" WHERE company_id = ? AND deleted_at IS NULL AND date IS NOT NULL AND $where", listOf(company), listOf(ColType.Text)).mapNotNull { (it[0] as? String)?.toIntOrNull() }
+    val worked = of(Tables.timeEntry, listOf(company)).map { Instant.fromEpochMilliseconds(it.startAt).toLocalDateTime(zone).year }
+    val used = dates("document", "type IN ('${DocType.INVOICE}', '${DocType.BILL}', '${DocType.GOODS_RECEIPT}')") + dates("txn") + dates("stock_move") + dates("asset_event") + worked
+    return (used.filter { it < today.take(4).toInt() } + closed).distinct().sortedDescending()
 }
 
 /** Closes a finished year or opens it again. Everything has to be sent first, or the server would refuse what was still waiting. */

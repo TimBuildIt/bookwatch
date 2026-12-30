@@ -108,10 +108,7 @@ fun AboutPage() = PlainPage("About BookWatch") { pad ->
     Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
         Section("BookWatch ${BuildConfig.VERSION_NAME}") {
             Note("Free software under the MIT license.")
-            Row(Modifier.fillMaxWidth().clickable { core.settings.update { it.copy(checkUpdates = !it.checkUpdates) } }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text("Tell me about new versions"); Note("Asks GitHub when the app opens, at most once a day. Nothing about you or your books is sent.") }
-                Switch(s.checkUpdates, { v -> core.settings.update { it.copy(checkUpdates = v) } })
-            }
+            Note(if (s.checkUpdates) "The app looks for new versions by itself. You can turn that off in the settings." else "The app doesn't look for new versions by itself. You can turn that on in the settings.", Modifier.padding(vertical = 6.dp))
             BigButton(if (busy) "Checking…" else "Check now", MaterialTheme.colorScheme.primary) {
                 if (!busy) { busy = true; said = ""; scope.launch {
                     said = try { found = look(core, Seen(context)); if (found.isEmpty()) "You have the newest version." else "Version ${found.first().version} is available." } catch (e: Exception) {

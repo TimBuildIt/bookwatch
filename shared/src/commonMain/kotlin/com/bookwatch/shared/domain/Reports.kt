@@ -23,15 +23,22 @@ data class ProjectCost(val invoiced: Long, val purchases: Long, val labor: Long,
 }
 
 /** When income and spending count. Both are worked out from the same records, so a company can switch at any time. */
-enum class Accounting(val key: String, val label: String, val hint: String) {
-    Cash("cash", "Cash", "Income counts when it was received and spending when it was paid."),
-    Accrual("accrual", "Accrual", "Invoices count on their own date, paid or not, and so do purchase invoices. Other income and spending counts on the day it happened.");
+enum class Accounting(val key: String, val label: String, private val short: String, val hint: String) {
+    Cash("cash", "Cash", "Income counts when it was received and spending when it was paid.", "Money counts when it moves: income on the day you are paid, spending on the day you pay. It is the simpler one and follows your bank account."),
+    Accrual("accrual", "Accrual", "Invoices count on their own date, paid or not.", "Money counts when it is earned or owed: an invoice on its own date, even if the customer hasn't paid yet, and a purchase invoice on its date, even if you haven't paid it yet. It shows better how the work is going, but some of the profit may be money you don't have yet.");
 
     companion object {
         fun of(c: Company?) = entries.firstOrNull { it.key == c?.accounting } ?: Cash
 
+        /** One line for under the statistics. */
+        fun basis(a: Accounting) = "${a.label} accounting. ${a.short}"
+
+        /** Shown under the setting, after what each one means. */
+        const val EXAMPLE = "You finish a job in December and send an invoice for $1,000. The customer pays in January. With cash, that is income of the new year. With accrual, it is income of the old year."
+        const val CHOOSING = "It only matters for invoices, yours or a supplier's, that aren't paid right away. Use the one your tax return uses. If you aren't sure which that is, ask your accountant."
+
         /** Shown before a company switches. */
-        fun warning(to: Accounting) = "The summary of every year is worked out again the ${to.label.lowercase()} way, closed years included, so income and profit will differ from what you saw before. Your records don't change, and you can switch back.\n\n" +
+        fun warning(to: Accounting) = "The statistics of every year are worked out again the ${to.label.lowercase()} way, closed years included, so income and profit will differ from what you saw before. Your records don't change, and you can switch back.\n\n" +
             "This doesn't change how you file your taxes. If you have already filed the other way, the IRS generally wants to approve a change first (Form 3115). Ask your accountant before you switch."
     }
 }
@@ -84,11 +91,11 @@ class Reports(private val store: Store, private val time: TimeBook) {
     /** Whether a document is income or spending of its own under accrual accounting. */
     private fun counts(d: Document) = d.type == DocType.INVOICE && d.status !in listOf("draft", "cancelled") || d.type == DocType.BILL && d.status != "cancelled"
 
-    /** What the numbers of [companies] mean, for under the summary. */
+    /** What the numbers of [companies] mean, for under the statistics. */
     fun basis(companies: List<String>): String {
         val by = companies.groupBy { Accounting.of(store.get(Tables.company, it)) }
         val blind = by[Accounting.Accrual].orEmpty().any { id -> store.link(id)?.accessRules()?.let { !it.view(Area.Sales) || !it.view(Area.Purchasing) } == true }
-        val text = if (by.size < 2) by.keys.firstOrNull()?.let { "${it.label} accounting. ${it.hint}" }.orEmpty()
+        val text = if (by.size < 2) by.keys.firstOrNull()?.let(Accounting::basis).orEmpty()
         else Accounting.entries.joinToString(" ") { a -> "${a.label} accounting for ${by[a].orEmpty().map { store.get(Tables.company, it)?.name.orEmpty() }.sorted().joinToString(", ")}." }
         return text + (if (blind) " You can't see all invoices here, so payments are counted for those instead." else "") + " Sales tax isn't income."
     }
