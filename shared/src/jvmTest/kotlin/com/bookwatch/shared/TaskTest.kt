@@ -69,8 +69,11 @@ class TaskTest {
     fun aTaskOnlyFitsItsOwnWorkOrder(): Unit = with(World()) {
         val a = order("A"); val b = order("B"); val task = documents.addTask(a, "Electrical")
         assertNull(worked(b.id, 14, 8, 10, task = task.id).taskId)
+        // A line that is pasted into another work order gets a task of the same name there.
         documents.save(b, listOf(line("Wire", 1000, 100_000) { taskId = task.id }))
-        assertNull(documents.lines(b.id).single().taskId)
+        val copy = documents.tasks(b.id).single()
+        assertEquals("Electrical" to copy.id, copy.name to documents.lines(b.id).single().taskId)
+        assertEquals(1, documents.tasks(a.id).size)
         // Moving time to another work order takes it off the task.
         val e = worked(a.id, 15, 8, 10, task = task.id)
         time.assign(e, null, b.id); time.save(e)

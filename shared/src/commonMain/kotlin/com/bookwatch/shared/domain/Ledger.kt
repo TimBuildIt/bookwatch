@@ -45,9 +45,13 @@ object Ledger {
         val inProjects = if (projects.isEmpty()) "1=0" else "project_id IN (${projects.joinToString { q(it) }})"
         // An old invoice paid lately is needed to tell how much of the payment is sales tax.
         val paidLately = "id IN (SELECT document_id FROM txn WHERE company_id = $c AND deleted_at IS NULL AND document_id IS NOT NULL AND date >= $f)"
-        val doc = "(date IS NULL OR date >= $f OR status NOT IN ($finals) OR $paidLately OR $inProjects)"
+        // A customer's credit stays usable however old the invoice is that it came from.
+        val moved = "(SELECT COALESCE(SUM(CASE WHEN (t.type = 'income') = (d.type = 'invoice') THEN t.amount_cents ELSE -t.amount_cents END), 0) FROM txn t WHERE t.document_id = d.id AND t.deleted_at IS NULL)" +
+            " + (SELECT COALESCE(SUM(CASE WHEN x.to_document_id = d.id THEN x.amount_cents ELSE -x.amount_cents END), 0) FROM credit x WHERE (x.to_document_id = d.id OR x.from_document_id = d.id) AND x.deleted_at IS NULL)"
+        val withCredit = "SELECT d.id FROM document d WHERE d.company_id = $c AND d.deleted_at IS NULL AND d.type IN ('invoice', 'bill') AND d.status IN ('paid', 'cancelled') AND $moved > CASE WHEN d.status = 'cancelled' THEN 0 ELSE d.total_cents END"
+        val doc = "(date IS NULL OR date >= $f OR status NOT IN ($finals) OR $paidLately OR $inProjects OR id IN ($withCredit))"
         val openDocs = "SELECT id FROM document WHERE company_id = $c AND deleted_at IS NULL AND status NOT IN ($finals)"
-        val txn = "(date >= $f OR document_id IN ($openDocs) OR work_order_id IN ($openDocs) OR $inProjects)"
+        val txn = "(date >= $f OR document_id IN ($openDocs) OR document_id IN ($withCredit) OR work_order_id IN ($openDocs) OR $inProjects)"
         val time = "(start_at >= $fromMillis OR end_at IS NULL OR work_order_id IN ($openDocs) OR invoice_id IN ($openDocs) OR $inProjects)"
         fun child(column: String, parent: String, rule: String) = "$column IN (SELECT id FROM $parent WHERE company_id = $c AND ${yes(rule)})"
         return when (table) {

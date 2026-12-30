@@ -89,11 +89,11 @@ fun PeoplePage() = ListScreen("People") {
             }
             if (n.p.id in open) Column(Modifier.padding(start = 20.dp)) {
                 @Composable fun order(o: Document) = ListRow(o.title.ifBlank { title(o)!! }, o.number, "", DocKind.WorkOrder.statusLabel(o.status), statusColor(o.status), modifier = Modifier.clickable { nav.open { DocPage(o.id) } })
-                n.cars.forEach { a -> ListRow(a.name, a.about(false), edge = MaterialTheme.colorScheme.tertiary, modifier = Modifier.clickable { nav.open { AssetPage(a.id) } }) }
+                n.cars.forEach { a -> ListRow(a.name, a.about(false), modifier = Modifier.clickable { nav.open { AssetPage(a.id) } }) }
                 n.projects.forEach { p ->
                     val inside = n.orders.filter { it.projectId == p.id }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f).clickable { nav.open { ProjectPage(p.id) } }) { ListRow(p.name, count(inside.size, "work order").orEmpty(), edge = MaterialTheme.colorScheme.secondary) }
+                        Box(Modifier.weight(1f).clickable { nav.open { ProjectPage(p.id) } }) { ListRow(p.name, count(inside.size, "work order").orEmpty()) }
                         IconButton({ open = open.flip(p.id) }) { ExpandArrow(p.id in open, contentDescription = "Work orders") }
                     }
                     if (p.id in open) Column(Modifier.padding(start = 20.dp)) { inside.forEach { order(it) } }
@@ -139,7 +139,7 @@ fun InventoryPage() = ListScreen("Inventory") {
         onDelete = if (rights.edit(Area.Inventory)) ({ l -> core.deleteAll(l.map { it.first }) }) else null, onOpen = { nav.open { ItemPage(it.first.id, it.first.companyId) } },
     ) { (i, q) ->
         val low = i.trackStock && i.minQty > 0 && q < i.minQty
-        ListRow(listOf(i.name, i.size).filter { it.isNotBlank() }.joinToString(", ") + if (i.archived) " (archived)" else "", co.with(i.companyId, i.partNumber, i.category, i.location), if (i.trackStock) "${formatQty(q)} ${i.unit}" else "", formatPrice(sellPrice(i), co.sign(i.companyId)), if (low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary, if (low) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified)
+        ListRow(listOf(i.name, i.size).filter { it.isNotBlank() }.joinToString(", ") + if (i.archived) " (archived)" else "", co.with(i.companyId, i.partNumber, i.category, i.location), if (i.trackStock) "${formatQty(q)} ${i.unit}" else "", formatPrice(sellPrice(i), co.sign(i.companyId)), if (low) MaterialTheme.colorScheme.error else null, if (low) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified)
     }
 }
 
@@ -177,7 +177,7 @@ private fun VendorPage(id: String?, item: String, company: String) = RowPage(Tab
 @Composable
 private fun CountPage(item: String, company: String, had: Long) {
     val m = remember { object { var now: Long? = had } }
-    RowPage(Tables.stockMove, null, company, "Count", { it.itemId = item; it.date = todayIso() }, { m.now != null && m.now != had }, save = { c, s -> s.qty = m.now!! - had; c.store.save(s) }) { f, s, _ ->
+    RowPage(Tables.stockMove, null, company, "Count", { it.itemId = item; it.date = todayIso() }, { m.now != null && m.now != had }, auto = false, save = { c, s -> s.qty = m.now!! - had; c.store.save(s) }) { f, s, _ ->
         f.Number("There are now", 3, { m.now }, { m.now = it }, zero = true); f.Text("Why", s::note)
     }
 }

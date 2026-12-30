@@ -90,6 +90,23 @@ class TimeAndStoreTest {
         assertFailsWith<IllegalStateException> { store.save(now.apply { companyId = "x" }) }
     }
 
+    /** A page that saves by itself stores the same row over and over. */
+    @Test
+    fun savingAgainKeepsAChangeThatWasTakenBack(): Unit = with(w) {
+        val made = Tables.party.new(company) { name = "Acme"; phone = "1" }.also { store.save(it) }
+        listOf(made, store.get(Tables.party, made.id)!!).forEach { p ->
+            p.phone = "2"; store.save(p); p.phone = "1"; store.save(p)
+            assertEquals("1", store.get(Tables.party, p.id)!!.phone)
+            store.save(store.get(Tables.party, p.id)!!.apply { email = "x${p.phone}" }); p.phone = "3"; store.save(p)
+            assertEquals("3" to "x1", store.get(Tables.party, p.id)!!.let { it.phone to it.email })
+            // What didn't get stored isn't taken for known.
+            runCatching { store.tx { p.name = "Other"; store.save(p); error("stop") } }
+            store.save(p)
+            assertEquals("Other", store.get(Tables.party, p.id)!!.name)
+            p.phone = "1"; p.name = "Acme"; store.save(p)
+        }
+    }
+
     @Test
     fun anOpenPageDoesNotPutBackWhatChangedBehindIt(): Unit = with(w) {
         val p = Tables.party.new(company) { name = "Acme"; phone = "1" }.also { store.save(it) }

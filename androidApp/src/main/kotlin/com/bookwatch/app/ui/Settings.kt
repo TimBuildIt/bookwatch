@@ -50,7 +50,7 @@ import java.io.File
 @Composable
 fun MoreTab(rights: Rights) {
     val nav = LocalNav.current
-    @Composable fun go(title: String, detail: String, show: Boolean = true, page: @Composable () -> Unit) { if (show) { ListRow(title, detail, edge = MaterialTheme.colorScheme.secondary, modifier = Modifier.clickable { nav.open(page) }); HorizontalDivider() } }
+    @Composable fun go(title: String, detail: String, show: Boolean = true, page: @Composable () -> Unit) { if (show) { ListRow(title, detail, modifier = Modifier.clickable { nav.open(page) }); HorizontalDivider() } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
 
         go("People", "Customers and suppliers, with their vehicles, projects and work orders", rights.view(Area.Contacts)) { PeoplePage() }
@@ -165,7 +165,7 @@ fun SettingsPage() = PlainPage("Settings") { pad ->
             Note(s.receiptFolder?.let { "Pictures and PDFs in “${Uri.decode(it).substringAfterLast(':')}” are read for ${co.name(s.receiptCompany.orEmpty())} when you open Receipts. The files stay where they are." } ?: "Pick a folder on this phone, like the one your scanner app saves to. New pictures and PDFs in it are then read when you open Receipts.")
             Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp)) { BigButton("Pick a folder") { folder.launch(null) }; if (s.receiptFolder != null) TextButton({ core.settings.update { it.copy(receiptFolder = null) } }) { Text("Stop") } }
         }
-        if (admins.edit(Area.Admin)) Section("Bring in Timewatch") { Note("In Timewatch, export the database, then pick that file here. Clients become customers, projects become work orders, and tasks become the tasks on them, and time, rates, invoices and payments come along. Doing it again only adds what is new."); BigButton("Pick the export", modifier = Modifier.padding(top = 8.dp)) { timewatch.launch(arrayOf("*/*")) } }
+        if (admins.edit(Area.Admin)) Section("Bring in Timewatch") { Note("In Timewatch, export the database, then pick that file here. Clients become customers, projects become work orders, and tasks become the groups on them, and time, rates, invoices and payments come along. Doing it again only adds what is new."); BigButton("Pick the export", modifier = Modifier.padding(top = 8.dp)) { timewatch.launch(arrayOf("*/*")) } }
         Section("About") { ListRow("BookWatch ${BuildConfig.VERSION_NAME}", "Updates, and what changed in each version", modifier = Modifier.clickable { nav.open { AboutPage() } }) }
     }
 }
@@ -223,12 +223,12 @@ private fun CompanyPage(id: String) {
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
             if (a.refused.isNotEmpty()) Section("Not accepted by the server") {
                 Note("These changes are only on this phone. Fix them and send them again, or give them up.")
-                a.refused.forEach { (e, why) -> Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(((e.values["name"] ?: e.values["number"] ?: e.values["memo"]) as? String)?.ifBlank { null } ?: e.table.name.replace('_', ' ')); Note(why, error = true) }; TextButton({ core.act { core.store.dropRefused(e); core.syncer.now() } }) { Text("Give up") } } }
+                a.refused.forEach { (e, why) -> Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(((e.values["name"] ?: e.values["number"] ?: e.values["memo"]) as? String)?.ifBlank { null } ?: History.kind(e.table.name)); Note(why, error = true) }; TextButton({ core.act { core.store.dropRefused(e); core.syncer.now() } }) { Text("Give up") } } }
                 BigButton("Send again") { core.act { core.store.retryRefused(id); core.syncer.now(tell = true) } }
             }
             if (a.conflicts.isNotEmpty() && a.rules.edit(Area.Admin)) Section("Changed on two devices at once") {
                 Note("The later change was kept. This is what the other one said.")
-                a.conflicts.forEach { x -> Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("${x.tableName.replace('_', ' ')}: ${x.columnName.replace('_', ' ')}"); Note("Kept “${x.kept.orEmpty()}”, other “${x.lost.orEmpty()}”") }; TextButton({ core.act { x.resolved = true; core.store.save(x) } }) { Text("OK") } } }
+                a.conflicts.forEach { x -> Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("${History.kind(x.tableName)}: ${History.label(x.columnName)}"); Note("Kept “${x.kept.orEmpty()}”, other “${x.lost.orEmpty()}”") }; TextButton({ core.act { x.resolved = true; core.store.save(x) } }) { Text("OK") } } }
             }
             if (co.several && a.rules.own(Area.Time)) Section("My hours here") {
                 Setting("Also keep them in", listOf<Pair<String?, String>>(null to "Nowhere else") + co.list.filter { it.id != id }.map { it.id to it.name }, a.link.mirrorTo) { to -> core.act { core.store.saveLink(core.store.link(id)!!.copy(mirrorTo = to)); core.store.poke() } }
@@ -417,7 +417,7 @@ private fun AccessFields(f: Form, get: () -> String, set: (String) -> Unit) = Se
 }
 
 @Composable
-private fun PersonPage(id: String, company: String) = RowPage(Tables.member, id, company, "Person", ready = { it.name.isNotBlank() }, deletable = false) { f, p, _ ->
+private fun PersonPage(id: String, company: String) = RowPage(Tables.member, id, company, "Person", ready = { it.name.isNotBlank() }, deletable = false, auto = false) { f, p, _ ->
     val mine = once(company) { it.store.link(company)?.memberId }
     f.Text("Name", p::name, caps = KeyboardCapitalization.Words); f.Money("What they are paid an hour", p::payCents); Note("Used for what projects cost. Only people who may see Company and people see it.")
     if (mine != null && mine != id) { f.Check("Has access", p::active); AccessFields(f, { p.access }) { p.access = it } }

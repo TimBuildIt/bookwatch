@@ -1,6 +1,7 @@
 package com.bookwatch.shared.domain
 
 import com.bookwatch.shared.schema.AssetEvent
+import com.bookwatch.shared.schema.Credit
 import com.bookwatch.shared.schema.Document
 import com.bookwatch.shared.schema.Entity
 import com.bookwatch.shared.schema.Tables
@@ -25,6 +26,7 @@ class Deleting(private val store: Store, private val documents: Documents, priva
             is TimeEntry -> time.delete(e)
             is Document -> documents.delete(e)
             is Txn -> books.delete(e)
+            is Credit -> documents.deleteCredit(e)
             is AssetEvent -> books.deleteEvent(e)
             else -> store.delete(e)
         }
@@ -35,7 +37,7 @@ class Deleting(private val store: Store, private val documents: Documents, priva
 
     private companion object {
         val USES = mapOf(
-            "party" to listOf("document" to "party_id", "txn" to "party_id", "time_entry" to "party_id", "project" to "party_id", "asset" to "party_id", "asset_event" to "party_id", "item_vendor" to "party_id"),
+            "party" to listOf("document" to "party_id", "txn" to "party_id", "credit" to "party_id", "time_entry" to "party_id", "project" to "party_id", "asset" to "party_id", "asset_event" to "party_id", "item_vendor" to "party_id"),
             "money_account" to listOf("txn" to "account_id", "txn" to "to_account_id"),
             "category" to listOf("txn" to "category_id", "txn_split" to "category_id", "line" to "category_id", "party" to "category_id"),
             "item" to listOf("line" to "item_id", "txn_split" to "item_id"),

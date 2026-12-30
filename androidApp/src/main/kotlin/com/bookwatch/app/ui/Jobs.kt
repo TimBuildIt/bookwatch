@@ -70,7 +70,15 @@ import com.bookwatch.shared.domain.DocKind
 import com.bookwatch.shared.domain.InvoiceDraft
 import com.bookwatch.shared.domain.LaborLines
 import com.bookwatch.shared.domain.TaskSum
-import com.bookwatch.shared.domain.byTask
+import com.bookwatch.shared.domain.isCreditNote
+import com.bookwatch.shared.domain.leftOver
+import com.bookwatch.shared.domain.signed
+import com.bookwatch.shared.domain.statusText
+import com.bookwatch.shared.domain.stillOpen
+import com.bookwatch.shared.schema.Credit
+import com.bookwatch.shared.schema.TxnType
+import com.bookwatch.app.ui.kit.ExpandArrow
+import androidx.compose.foundation.background
 import com.bookwatch.shared.domain.recalculate
 import com.bookwatch.shared.domain.todayIso
 import com.bookwatch.shared.domain.totalsOf
@@ -99,7 +107,7 @@ fun newInvoice(nav: Nav) = nav.forCompany(Area.Sales) { c -> nav.open { InvoiceB
 @Composable
 fun NewDoc(company: String, type: String, asset: Asset? = null) {
     val made = once(company) { it.documents.new(company, type) { asset?.let { a -> assetId = a.id; partyId = a.partyId; meterUnit = a.meterUnit.ifEmpty { "mi" } } } to emptyList<Line>() } ?: return Loading()
-    DocEditor(made.first, made.second, fresh = true)
+    DocEditor(made.first, made.second, true)
 }
 
 @Composable
@@ -132,7 +140,7 @@ fun DocList(type: String, rights: Rights) {
         company = { it.d.companyId }, date = { it.d.date },
         filters = listOf(
             FilterBy(who) { r -> r.d.partyId?.let { PickerOption(it, r.party ?: "?") } }, FilterBy("Project") { r -> r.d.projectId?.let { PickerOption(it, r.project ?: "?") } },
-            FilterBy("Vehicle") { r -> r.d.assetId?.let { PickerOption(it, r.car ?: "?") } }, FilterBy("Status", false) { PickerOption(it.d.status, kind.statusLabel(it.d.status)) },
+            FilterBy("Vehicle") { r -> r.d.assetId?.let { PickerOption(it, r.car ?: "?") } }, FilterBy("Status", false) { PickerOption(it.d.status, it.d.statusText()) },
         ),
         onAdd = if (rights.edit(areaOf(type))) ({ if (type == DocType.INVOICE) newInvoice(nav) else newDoc(nav, type) }) else null,
         onDelete = if (rights.edit(areaOf(type))) ({ list ->
@@ -151,8 +159,8 @@ fun DocList(type: String, rights: Rights) {
         val late = kind.hasPayments && r.d.status !in listOf("paid", "cancelled", "draft") && (r.d.dueOn ?: "9") < todayIso()
         ListRow(
             r.d.title.ifBlank { r.d.description.lines().first().ifBlank { r.party ?: r.d.number } }, co.with(r.d.companyId, r.party, r.car, r.project, r.d.number),
-            if (money && r.d.totalCents != 0L) co.cash(r.d.companyId, r.d.totalCents) else kind.statusLabel(r.d.status),
-            if (late) "Due ${day(r.d.dueOn)}" else (if (money && r.d.totalCents != 0L) kind.statusLabel(r.d.status) + " · " else "") + day(r.d.date), if (late) statusColor("done") else statusColor(r.d.status),
+            if (money && r.d.totalCents != 0L) co.cash(r.d.companyId, r.d.totalCents) else r.d.statusText(),
+            if (late) "Due ${day(r.d.dueOn)}" else (if (money && r.d.totalCents != 0L) r.d.statusText() + " · " else "") + day(r.d.date), if (late) statusColor("done") else statusColor(r.d.status),
         )
     }
 }
@@ -160,29 +168,38 @@ fun DocList(type: String, rights: Rights) {
 @Composable
 fun DocPage(id: String) {
     val loaded = once(id) { c -> c.store.get(Tables.document, id)?.let { it to c.documents.lines(id) } } ?: return Loading()
-    DocEditor(loaded.first, loaded.second, fresh = false)
+    DocEditor(loaded.first, loaded.second, false)
 }
 
 @Composable
-private fun DocEditor(d: Document, first: List<Line>, fresh: Boolean) {
+private fun DocEditor(d: Document, first: List<Line>, start: Boolean) {
     val core = LocalCore.current; val nav = LocalNav.current; val co = LocalCompanies.current; val context = LocalContext.current; val form = rememberForm()
     val kind = DocKind.of(d.type); val c = d.companyId
     val k = rememberChoices(c); val rules = once(c) { it.store.link(c)?.accessRules() }
     val lines = remember { mutableStateListOf<Line>().apply { addAll(first) } }
-    class Extra(val payments: List<Txn>, val paid: Long, val time: List<Triple<TimeEntry, String, Long>>, val purchases: List<Txn>, val taken: Boolean, val unbilled: Long, val status: String?, val tasks: List<TaskSum>)
-    val more by load("txn", "time_entry", "time_pause", "document", "line", "task", key = d.id) { core ->
+    class Extra(val payments: List<Txn>, val paid: Long, val time: List<Triple<TimeEntry, String, Long>>, val purchases: List<Txn>, val taken: Boolean, val unbilled: Long, val status: String?, val sums: List<TaskSum>, val tasks: List<Task>, val worth: Map<String, Long?>, val credits: List<Pair<Credit, Document?>>, val credit: Long)
+    // A new one becomes an ordinary one with its first save.
+    var fresh by remember { mutableStateOf(start) }
+    val more by load("txn", "credit", "time_entry", "time_pause", "document", "line", "task", key = d.id) { core ->
         val time = core.store.list(Tables.timeEntry, "work_order_id = ?", listOf(d.id), "start_at DESC")
         val worked = core.time.worked(time).associateBy { it.id }; val now = kotlinx.datetime.Clock.System.now()
         Extra(
             core.documents.payments(d.id), core.documents.paidCents(d), time.map { Triple(it, core.store.get(Tables.member, it.memberId)?.name.orEmpty(), worked.getValue(it.id).worked(now).inWholeMilliseconds) },
             if (d.type == DocType.WORK_ORDER) core.store.list(Tables.txn, "work_order_id = ?", listOf(d.id), "date DESC") else emptyList(), core.documents.numberTaken(d), if (d.type == DocType.WORK_ORDER && !fresh) core.billing.unbilledValue(d, core.periods) else 0, core.store.get(Tables.document, d.id)?.status, if (d.type == DocType.WORK_ORDER && !fresh) core.billing.tasks(d, core.periods) else emptyList(),
+            core.documents.shownTasks(d), if (d.type == DocType.WORK_ORDER) core.billing.worth(d, core.periods).mapValues { it.value.second } else emptyMap(),
+            core.documents.credits(d.id).map { it to core.store.get(Tables.document, if (it.toDocumentId == d.id) it.fromDocumentId else it.toDocumentId) }, if (kind.hasPayments && !fresh) core.documents.creditFor(d) else 0,
         )
     }
     if (k == null || rules == null) return Loading()
     // Receiving, invoicing or paying it changes its status behind this page.
-    if (!fresh && form.changes == 0) more?.status?.let { d.status = it }
+    if (!fresh && !form.dirty) more?.status?.let { d.status = it }
     val edit = rules.edit(areaOf(d.type)); val prices = rules.view(if (kind.sales) Area.Sales else Area.Purchasing)
     form.changes
+    // One made from another document already has all it needs; an empty one waits until something is filled in.
+    LaunchedEffect(Unit) { if (start && first.isNotEmpty()) form.touched() }
+    /** After what is typed here is stored. */
+    fun then(run: () -> Unit) = core.act({ _: Unit -> run() }) { form.flush() }
+    var using by remember { mutableStateOf<Long?>(null) }
     var menu by remember { mutableStateOf(false) }
     val paper: suspend () -> ByteArray = {
         val firm = core.store.get(Tables.company, c)!!
@@ -190,21 +207,19 @@ private fun DocEditor(d: Document, first: List<Line>, fresh: Boolean) {
         val cars = (lines.map { it.assetId } + d.assetId).filterNotNull().distinct().mapNotNull { core.store.get(Tables.asset, it) }.associateBy { it.id }
         Paper(firm, d, lines.toList(), cars, core.store.get(Tables.party, d.partyId), core.documents.paidCents(d), logo, if (d.type == DocType.WORK_ORDER) core.documents.tasks(d.id) else core.documents.tasksOf(lines)).bytes()
     }
-    val name = "${kind.label} ${d.number}"
+    val label = if (d.isCreditNote) "Credit note" else kind.label; val name = "$label ${d.number}"
     FormPage(
-        if (fresh) "New ${kind.label.lowercase()}" else d.title.ifBlank { d.number }, form, ready = d.number.isNotBlank(),
-        onSave = if (!edit) null else ({
-            core.act({ if (fresh) nav.replace { DocPage(d.id) } else nav.back() }) { core.store.tx { core.documents.checkTax(d); core.documents.save(d, lines) } }
-        }),
+        if (fresh) "New ${label.lowercase()}" else d.title.ifBlank { d.number }, form, ready = d.number.isNotBlank(),
+        onSave = null, auto = if (!edit) null else ({ core.store.tx { core.documents.checkTax(d); core.documents.save(d, lines.toList()) }; fresh = false }),
         onDelete = if (fresh || !edit) null else ({ core.act({ nav.back() }) { core.documents.deleteProblem(d)?.let { throw BookException(it) }; core.documents.delete(d) } }), deleteText = "$name is removed on every device. Time and purchases on it can be invoiced again.",
         actions = {
             if (!fresh) Box {
                 IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                 DropdownMenu(menu, { menu = false }) {
-                    fun act(then: () -> Unit) { menu = false; if (form.changes > 0) core.say("Save your changes first.") else then() }
+                    fun act(run: () -> Unit) { menu = false; then(run) }
                     DropdownMenuItem({ Text("Send as PDF") }, { act { core.act({ b: ByteArray -> context.startActivity(core.reader.openWith("$name.pdf", "application/pdf", b, true)) }, paper) } })
                     DropdownMenuItem({ Text("Print") }, { act { core.act({ b: ByteArray -> Paper.print(context, name, b) }, paper) } })
-                    kind.next.filter { rules.edit(areaOf(it)) }.forEach { type ->
+                    kind.next.filter { rules.edit(areaOf(it)) && !d.isCreditNote }.forEach { type ->
                         DropdownMenuItem({ Text("Make ${DocKind.of(type).label.lowercase()}") }, {
                             act {
                                 if (type == DocType.INVOICE && d.type == DocType.WORK_ORDER) nav.open { InvoiceBuilder(c, d.partyId, setOf(d.id), emptySet()) }
@@ -212,66 +227,68 @@ private fun DocEditor(d: Document, first: List<Line>, fresh: Boolean) {
                             }
                         })
                     }
+                    if (edit && kind.hasPayments && d.totalCents > 0 && d.status != "draft") DropdownMenuItem({ Text("Make credit note") }, { act { core.act({ made: Pair<Document, List<Line>> -> nav.open { DocEditor(made.first, made.second, true) } }) { core.documents.creditNote(d) } } })
                 }
             }
         },
     ) {
         if (more?.taken == true) Note("Another ${kind.label.lowercase()} has this number too.", error = true)
         if (!fresh && d.type == DocType.WORK_ORDER) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (rules.own(Area.Time) && d.status !in listOf("invoiced", "cancelled")) BigButton("Punch in", MaterialTheme.colorScheme.primary) { punchIn(nav, d.id, c) }
-            if (rules.edit(Area.Sales) && (more?.unbilled ?: 0) > 0) BigButton("Invoice ${co.cash(c, more!!.unbilled)}") { if (form.changes > 0) core.say("Save your changes first.") else nav.open { InvoiceBuilder(c, d.partyId, setOf(d.id), emptySet()) } }
-            if (edit) BigButton("Add task", MaterialTheme.colorScheme.secondary) { nav.open { TaskPage(null, d, k, prices) } }
-            if (rules.edit(Area.Money)) BigButton("Add expense", MaterialTheme.colorScheme.tertiary) { nav.open { TxnPage(null, c, "expense") { it.workOrderId = d.id; it.projectId = d.projectId; it.billable = true } } }
+            if (rules.own(Area.Time) && d.status !in listOf("invoiced", "cancelled")) BigButton("Punch in", MaterialTheme.colorScheme.primary) { then { punchIn(nav, d.id, c) } }
+            if (rules.edit(Area.Sales) && (more?.unbilled ?: 0) > 0) BigButton("Invoice ${co.cash(c, more!!.unbilled)}") { then { nav.open { InvoiceBuilder(c, d.partyId, setOf(d.id), emptySet()) } } }
+            if (rules.edit(Area.Money)) BigButton("Add expense", MaterialTheme.colorScheme.tertiary) { then { nav.open { TxnPage(null, c, "expense") { it.workOrderId = d.id; it.projectId = d.projectId; it.billable = true } } } }
         }
         if (!edit) ReadOnly(d, k, co) else DocHead(form, d, lines, k, rules.edit(Area.Contacts))
-        @Composable fun time(list: List<Triple<TimeEntry, String, Long>>) = list.forEach { (e, who, ms) -> ListRow("${day(local(e.startAt).date.toString())}, ${clock(e.startAt)}", listOf(who, e.note).filter { it.isNotBlank() }.joinToString(" · "), ms.milliseconds.formatHm(), if (e.invoiceId != null) "Invoiced" else "", modifier = Modifier.clickable { nav.open { EditTime(e.id, c) } }) }
-        @Composable fun bought(list: List<Txn>) = list.forEach { t -> ListRow(t.memo.ifBlank { k.was(Tables.party, t.partyId) ?: "Expense" }, day(t.date), co.cash(c, t.amountCents), if (t.billable) "To be charged on" else "", modifier = Modifier.clickable { nav.open { TxnPage(t, c, t.type) } }) }
-        val tasks = more?.tasks.orEmpty().mapNotNull { it.task }
-        // A work order that is split shows each task with everything in it, then what is in none.
-        if (tasks.isNotEmpty()) more?.let { m ->
-            fun under(id: String?) = id?.takeIf { x -> tasks.any { it.id == x } }
-            (tasks + null).forEach { t ->
-                val sum = m.tasks.firstOrNull { it.task?.id == t?.id }; val worked = m.time.filter { under(it.first.taskId) == t?.id }; val paid = m.purchases.filter { under(it.taskId) == t?.id }; val listed = lines.filter { under(it.taskId) == t?.id }
-                if (t == null && worked.isEmpty() && paid.isEmpty() && listed.isEmpty()) return@forEach
-                Section(t?.name ?: "Not in a task", action = { Text(listOfNotNull(sum?.time?.takeIf { it.inWholeMinutes > 0 }?.formatHm(), sum?.totalCents?.takeIf { prices }?.let { co.cash(c, it) }).joinToString(" · "), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }) {
-                    if (t?.done == true) Note("Finished")
-                    if (!t?.notes.isNullOrBlank()) Note(t!!.notes)
-                    FlowRow {
-                        if (t != null && !t.done && rules.own(Area.Time) && d.status !in listOf("invoiced", "cancelled")) TextButton({ punchIn(nav, d.id, c, t.id) }) { Text("Punch in") }
-                        if (edit) TextButton({ nav.open { LinePage(Tables.line.new(c) { taskId = t?.id; taxable = k.taxRate(d.taxRateId)?.taxMaterials == true }, d, k, prices, false, null, tasks) { lines += it; form.touched() } } }) { Text("Add line") }
-                        if (rules.edit(Area.Money)) TextButton({ nav.open { TxnPage(null, c, "expense") { it.workOrderId = d.id; it.taskId = t?.id; it.projectId = d.projectId; it.billable = true } } }) { Text("Add expense") }
-                        if (edit && t != null) TextButton({ nav.open { TaskPage(t, d, k, prices) } }) { Text("Edit") }
-                    }
-                    listed.forEach { LineRow(form, it, d, lines, k, edit, prices, emptySet(), tasks) }
-                    if (worked.isNotEmpty()) { HorizontalDivider(); Note("Time") }
-                    time(worked)
-                    if (paid.isNotEmpty() && rules.view(Area.Money)) { HorizontalDivider(); Note("Purchases"); bought(paid) }
-                }
-            }
-            if (prices && lines.isNotEmpty()) Section("Materials and charges together") { Sums(d, lines) }
-        } else Lines(form, d, lines, k, edit, prices, emptySet(), if (d.type == DocType.WORK_ORDER) emptyList() else once(d.id) { it.documents.tasksOf(first) }.orEmpty())
+        val m0 = more
+        val tasks = m0?.tasks.orEmpty(); val order = d.type == DocType.WORK_ORDER
+        val time = m0?.time.orEmpty().map { (e, who, ms) ->
+            Extra2(e.id, e.taskId, m0?.worth?.get(e.id) ?: 0, listOf(who, e.note).filter { it.isNotBlank() }.joinToString(", ").ifBlank { "Time" }, listOfNotNull("Time", day(local(e.startAt).date.toString()), clock(e.startAt) + " – " + (e.endAt?.let { clock(it) } ?: "now"), if (e.invoiceId != null) "invoiced" else null).joinToString(" · "), ms.milliseconds.formatHm()) { nav.open { EditTime(e.id, c) } }
+        }
+        val bought = if (!rules.view(Area.Money)) emptyList() else m0?.purchases.orEmpty().map { t ->
+            Extra2(t.id, t.taskId, if (t.type == TxnType.INCOME) -t.amountCents else t.amountCents, t.memo.ifBlank { k.was(Tables.party, t.partyId) ?: "Expense" }, listOfNotNull("Purchase", day(t.date), if (t.billable) null else "not charged on").joinToString(" · "), "") { nav.open { TxnPage(t, c, t.type) } }
+        }
+        Lines(form, d, lines, k, edit, prices, emptySet(), tasks, bought + time, onTask = if (fresh || !edit) null else ({ t -> then { nav.open { TaskPage(t, d, k, prices) } } }), onPunch = if (order && rules.own(Area.Time) && d.status !in listOf("invoiced", "cancelled")) ({ t -> then { punchIn(nav, d.id, c, t.id) } }) else null)
+        if (order && prices && (time.isNotEmpty() || bought.isNotEmpty())) Section("") {
+            val t = totalsOf(lines, 0, d.discountCents); val worked = time.sumOf { it.cents }; val paid = bought.sumOf { it.cents }
+            if (lines.isNotEmpty()) Line2("Materials and charges", co.cash(c, t.subtotal))
+            if (bought.isNotEmpty()) Line2("Purchases", co.cash(c, paid))
+            if (time.isNotEmpty()) Line2("Time · ${m0!!.time.sumOf { it.third }.milliseconds.formatHm()}", co.cash(c, worked))
+            if (t.discount != 0L) Line2("Discount", co.cash(c, -t.discount))
+            Line2("Total before tax", co.cash(c, t.subtotal - t.discount + paid + worked), true)
+        }
         if (edit) DocFields(form, d, lines, k, rules.edit(Area.Projects), prices)
         if (fresh) return@FormPage
         val m = more ?: return@FormPage
-        if (kind.hasPayments) Section("Payments", action = {
-            if (rules.edit(Area.Money) && d.status != "cancelled") TextButton({ if (form.changes > 0) core.say("Save your changes first.") else core.act({ t: Txn -> nav.open { TxnPage(t, c, t.type, fresh = true) } }) { core.documents.newPayment(core.store.get(Tables.document, d.id)!!) } }) { Text("Add payment") }
+        if (kind.hasPayments) Section(if (d.isCreditNote) "Paid back or used" else "Payments", action = {
+            if (rules.edit(Area.Money) && d.status != "cancelled" && !d.isCreditNote) TextButton({ then { core.act({ t: Txn -> nav.open { TxnPage(t, c, t.type, fresh = true) } }) { core.documents.newPayment(core.store.get(Tables.document, d.id)!!) } } }) { Text("Add payment") }
         }) {
-            m.payments.forEach { t -> ListRow(day(t.date), listOf(t.method, t.checkNumber.takeIf { it.isNotBlank() }?.let { "#$it" }, t.memo).filter { !it.isNullOrBlank() }.joinToString(" · "), co.cash(c, t.amountCents), modifier = Modifier.clickable { nav.open { TxnPage(t, c, t.type) } }) }
-            Line2("Paid", co.cash(c, m.paid)); Line2(if (d.totalCents < m.paid) "Paid too much" else "Still open", co.cash(c, kotlin.math.abs(d.totalCents - m.paid)), true)
-        }
-        if (d.type == DocType.WORK_ORDER && tasks.isEmpty()) {
-            Section("Time · ${m.time.sumOf { it.third }.milliseconds.formatHm()}") {
-                time(m.time)
-                if (m.time.isEmpty()) Note("No time on it yet.")
-            }
-            if (rules.view(Area.Money)) Section("Purchases for this job") {
-                bought(m.purchases)
-                if (m.purchases.isEmpty()) Note("None. Pick this work order on an expense or a receipt.")
+            m.payments.forEach { t -> val back = d.signed(t) < 0; ListRow(day(t.date), listOf(if (back) "Refund" else "", t.method, t.checkNumber.takeIf { it.isNotBlank() }?.let { "#$it" }, t.memo).filter { !it.isNullOrBlank() }.joinToString(" · "), co.cash(c, d.signed(t)), modifier = Modifier.clickable { nav.open { TxnPage(t, c, t.type) } }) }
+            m.credits.forEach { (x, other) -> ListRow(day(x.date), (if (d.signed(x) > 0) "Credit from " else "Credit used on ") + (other?.number ?: "?"), co.cash(c, d.signed(x)), modifier = Modifier.clickable { other?.let { o -> nav.open { DocPage(o.id) } } }) }
+            val left = d.leftOver(m.paid); val open = d.stillOpen(m.paid)
+            if (m.paid != 0L) Line2(if (m.paid < 0) "Paid back or used" else "Paid", co.cash(c, kotlin.math.abs(m.paid)))
+            Line2(if (left > 0) "Credit left" else "Still open", co.cash(c, if (left > 0) left else open), true)
+            if (rules.edit(Area.Money)) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (open > 0 && m.credit > 0) BigButton("Use credit (${co.cash(c, m.credit)})") { then { using = minOf(open, m.credit) } }
+                if (left > 0 && d.status != "draft") BigButton("Pay back ${co.cash(c, left)}", MaterialTheme.colorScheme.tertiary) { then { core.act({ t: Txn -> nav.open { TxnPage(t, c, t.type, fresh = true) } }) { core.documents.refund(core.store.get(Tables.document, d.id)!!) } } }
+                m.credits.filter { d.signed(it.first) > 0 }.forEach { (x, other) -> TextButton({ core.act<Unit> { core.documents.deleteCredit(x) } }) { Text("Take off credit from ${other?.number ?: "?"}") } }
             }
         }
+        using?.let { most -> UseCredit(most, { using = null }) { cents -> using = null; core.act<Unit> { core.documents.useCredit(core.store.get(Tables.document, d.id)!!, cents) } } }
         FilesSection("document", d.id, c, d.projectId, edit)
     }
 }
+
+/** How much of a customer's credit goes onto this invoice. */
+@Composable
+private fun UseCredit(most: Long, onClose: () -> Unit, onUse: (Long) -> Unit) {
+    val form = rememberForm(); val v = remember { object { var cents = most } }
+    form.changes
+    androidx.compose.material3.AlertDialog(onClose, title = { Text("Use credit") }, text = { form.Money("How much", v::cents) },
+        confirmButton = { TextButton({ onUse(v.cents) }, enabled = form.readable && v.cents in 1..most) { Text("Use") } }, dismissButton = { TextButton(onClose) { Text("Cancel") } })
+}
+
+/** A row on a work order that isn't a line: time or a purchase. */
+private class Extra2(val id: String, val taskId: String?, val cents: Long, val title: String, val detail: String, val amount: String, val open: () -> Unit)
 
 /** One part of a work order: its name, its own hourly rate and whether it is finished. */
 @Composable
@@ -280,7 +297,7 @@ private fun TaskPage(task: Task?, order: Document, k: Choices, prices: Boolean) 
     val t = once(task?.id) { c -> task?.let { c.store.get(Tables.task, it.id) } ?: Tables.task.new(order.companyId) { documentId = order.id; position = (c.documents.tasks(order.id).maxOfOrNull { it.position } ?: -1) + 1 } } ?: return Loading()
     form.changes
     FormPage(
-        if (task == null) "New task" else "Task", form, ready = t.name.isNotBlank(), onSave = { core.act({ nav.back() }) { t.name = t.name.trim(); core.store.save(t) } },
+        if (task == null) "New group" else "Group", form, ready = t.name.isNotBlank(), onSave = null, auto = { core.store.save(t) },
         onDelete = if (task == null) null else ({ core.act({ nav.back() }) { core.store.delete(t) } }), deleteText = "Its time, lines and purchases stay on the work order.",
     ) {
         form.Text("Name, like Electrical", t::name)
@@ -348,21 +365,42 @@ private fun DocFields(form: Form, d: Document, lines: List<Line>, k: Choices, pr
 
 /** The lines with their sum. Tap one to change it. [fixed] ones stand for hours, so their quantity can't be typed over. */
 @Composable
-private fun Lines(form: Form, d: Document, lines: SnapshotStateList<Line>, k: Choices, edit: Boolean, prices: Boolean, fixed: Set<String>, tasks: List<Task> = emptyList()) {
+private fun Lines(form: Form, d: Document, lines: SnapshotStateList<Line>, k: Choices, edit: Boolean, prices: Boolean, fixed: Set<String>, tasks: List<Task> = emptyList(), extras: List<Extra2> = emptyList(), onTask: ((Task?) -> Unit)? = null, onPunch: ((Task) -> Unit)? = null) {
+    var shut by remember { mutableStateOf(emptySet<String>()) }
     val nav = LocalNav.current; val co = LocalCompanies.current; val c = d.companyId
     form.changes
     Section("Lines", action = {
         val tax = k.taxRate(d.taxRateId)
-        if (edit) TextButton({ nav.open { LinePage(Tables.line.new(c) { taxable = tax?.taxMaterials == true }, d, k, prices, false, null) { lines += it; form.touched() } } }) { Text("Add line") }
+        if (edit && onTask != null) TextButton({ onTask(null) }) { Text("Add group") }
+        if (edit) TextButton({ nav.open { LinePage(Tables.line.new(c) { taxable = tax?.taxMaterials == true }, d, k, prices, false, null, tasks) { lines += it; form.touched() } } }) { Text("Add line") }
     }) {
-        val groups = lines.toList().byTask(tasks)
-        groups.forEach { (t, inside) ->
-            // What came from a work order with tasks is listed task by task.
-            if (groups.any { it.first != null }) Line2(t?.name ?: "Other", if (prices) co.cash(c, inside.sumOf { it.amountCents }) else "", true)
-            inside.forEachIndexed { i, l -> if (i > 0) HorizontalDivider(); LineRow(form, l, d, lines, k, edit, prices, fixed, tasks) }
+        // Everything is in this one list. Tasks only sort it a little: what is in none comes first, then each task under its name.
+        fun under(id: String?) = id?.takeIf { x -> tasks.any { it.id == x } }
+        @Composable fun rows(id: String?) {
+            lines.toList().filter { under(it.taskId) == id }.forEach { LineRow(form, it, d, lines, k, edit, prices, fixed, tasks); HorizontalDivider() }
+            extras.filter { under(it.taskId) == id }.forEach { x -> ListRow(x.title, listOf(x.detail, x.amount.takeIf { prices && x.cents != 0L }).filter { !it.isNullOrBlank() }.joinToString(" · "), if (prices && x.cents != 0L) co.cash(c, x.cents) else x.amount, modifier = Modifier.clickable(onClick = x.open)); HorizontalDivider() }
         }
-        if (lines.isEmpty()) Note("No lines yet.")
-        if (prices && lines.isNotEmpty()) { HorizontalDivider(Modifier.padding(vertical = 4.dp)); Sums(d, lines) }
+        rows(null)
+        tasks.forEach { t ->
+            val own = t.documentId == d.id; val inside = lines.filter { it.taskId == t.id }; val more = extras.filter { it.taskId == t.id }
+            if (!own && inside.isEmpty() && more.isEmpty()) return@forEach
+            var menu by remember(t.id) { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest).clickable { shut = if (t.id in shut) shut - t.id else shut + t.id }, verticalAlignment = Alignment.CenterVertically) {
+                ExpandArrow(t.id !in shut, Modifier.padding(8.dp)); Text(t.name + if (t.done) " (finished)" else "", Modifier.weight(1f).padding(vertical = 12.dp), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                if (prices) Text(co.cash(c, inside.sumOf { it.amountCents } + more.sumOf { it.cents }), Modifier.padding(end = if (edit) 0.dp else 16.dp), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                if (edit) Box {
+                    IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "${t.name}: more") }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem({ Text("Add line") }, { menu = false; nav.open { LinePage(Tables.line.new(c) { taskId = t.id; taxable = k.taxRate(d.taxRateId)?.taxMaterials == true }, d, k, prices, false, null, tasks) { lines += it; form.touched() } } })
+                        if (onPunch != null && !t.done) DropdownMenuItem({ Text("Punch in") }, { menu = false; onPunch(t) })
+                        if (onTask != null && own) DropdownMenuItem({ Text("Edit group") }, { menu = false; onTask(t) })
+                    }
+                }
+            }
+            if (t.id !in shut) androidx.compose.foundation.layout.Column(Modifier.padding(start = 16.dp)) { rows(t.id) }
+        }
+        if (lines.isEmpty() && extras.isEmpty()) Note("No lines yet.")
+        if (prices && lines.isNotEmpty() && extras.isEmpty()) { HorizontalDivider(Modifier.padding(vertical = 4.dp)); Sums(d, lines) }
     }
 }
 
@@ -374,7 +412,7 @@ private fun LineRow(form: Form, l: Line, d: Document, lines: SnapshotStateList<L
                 if (prices) co.cash(c, l.amountCents) else "", if (prices && l.taxable && d.taxPercent != 0L) "taxed" else "",
                 modifier = if (edit) Modifier.clickable {
                     val copy = Tables.line.new(c) { values.putAll(l.values) }
-                    nav.open { LinePage(copy, d, k, prices, l.id in fixed, { lines.remove(l); form.touched() }, tasks.takeIf { d.type == DocType.WORK_ORDER }.orEmpty()) { n -> lines[lines.indexOf(l)] = n; form.touched() } }
+                    nav.open { LinePage(copy, d, k, prices, l.id in fixed, { lines.remove(l); form.touched() }, tasks) { n -> lines[lines.indexOf(l)] = n; form.touched() } }
                 } else Modifier,
             )
 }
@@ -392,7 +430,7 @@ private fun Sums(d: Document, lines: List<Line>) {
 @Composable
 private fun LinePage(l: Line, d: Document, k: Choices, prices: Boolean, hours: Boolean, onRemove: (() -> Unit)?, tasks: List<Task> = emptyList(), onDone: (Line) -> Unit) {
     val nav = LocalNav.current; val co = LocalCompanies.current; val form = rememberForm(); val buying = !DocKind.of(d.type).sales
-    FormPage(if (onRemove == null) "New line" else "Line", form, saveLabel = "Done", ready = l.description.isNotBlank().also { form.changes }, onSave = { onDone(l.recalculate()); nav.back() }, onDelete = onRemove?.let { { it(); nav.back() } }, deleteText = if (hours) "Its hours stay and can be invoiced later." else "The line is removed when you save.") {
+    FormPage(if (onRemove == null) "New line" else "Line", form, keep = true, ready = l.description.isNotBlank().also { form.changes }, onSave = { onDone(l.recalculate()); nav.back() }, onDelete = onRemove?.let { { it(); nav.back() } }, deleteText = if (hours) "Its hours stay and can be invoiced later." else "The line is removed from this document.") {
         if (!hours && k.items.isNotEmpty()) form.Pick("Item from inventory", k.itemOptions, l::itemId, none = "Not from inventory", was = k.was(Tables.item, l.itemId), onChange = { id ->
             k.items.firstOrNull { it.id == id }?.let { i ->
                 l.kind = LineKind.ITEM; l.description = listOf(i.name, i.size).filter { it.isNotBlank() }.joinToString(", "); l.unit = i.unit; l.unitCost = i.costPrice; l.partNumber = i.partNumber
@@ -404,7 +442,7 @@ private fun LinePage(l: Line, d: Document, k: Choices, prices: Boolean, hours: B
             object { var v: String get() = if (l.kind == LineKind.LABOR) LineKind.LABOR else LineKind.OTHER; set(x) { l.kind = x; if (x == LineKind.LABOR && l.unit.isBlank()) l.unit = "hr"; k.taxRate(d.taxRateId).let { l.taxable = it != null && if (x == LineKind.LABOR) it.taxLabor else it.taxMaterials } } }
         }::v)
         form.Text("Description", l::description, lines = 2)
-        if (tasks.isNotEmpty()) form.Pick("Task", tasks.map { PickerOption(it.id, it.name) }, l::taskId, none = "No task", was = k.was(Tables.task, l.taskId))
+        if (tasks.isNotEmpty()) form.Pick("Group", tasks.map { PickerOption(it.id, it.name) }, l::taskId, none = "No group", was = k.was(Tables.task, l.taskId))
         Side { form.Number("Quantity", 3, { l.qty }, { l.qty = it ?: 0 }, Modifier.weight(1f), enabled = !hours, zero = true); form.Text("Unit", l::unit, Modifier.weight(1f), caps = androidx.compose.ui.text.input.KeyboardCapitalization.None) }
         if (prices) {
             Side { form.Number("Price each", 4, l::unitPrice, Modifier.weight(1f), minus = true); if (!buying) form.Number("Markup, %", 3, l::markupPercent, Modifier.weight(1f)) }
@@ -466,7 +504,7 @@ fun InvoiceBuilder(company: String, party: String?, orders: Set<String>, entries
         core.act({ nav.replace { DocPage(d.id) }; core.say("Invoice ${d.number} saved.") }) { d.partyId = p.partyId; d.status = status; core.billing.commit(dr, d, lines.toList(), p.close) }
     }
     form.changes
-    FormPage("New invoice", form, onSave = { save("sent") }, ready = p.partyId != null && lines.isNotEmpty() && d.number.isNotBlank(), actions = { TextButton({ save("draft") }, enabled = form.readable && p.partyId != null && lines.isNotEmpty()) { Text("Draft") } }) {
+    FormPage("New invoice", form, saveLabel = "Create", onSave = { save("sent") }, ready = p.partyId != null && lines.isNotEmpty() && d.number.isNotBlank(), actions = { TextButton({ save("draft") }, enabled = form.readable && p.partyId != null && lines.isNotEmpty()) { Text("Draft") } }) {
         form.Pick("Customer", k.customers, p::partyId, none = null, was = k.was(Tables.party, p.partyId), onAdd = { p.partyId = k.addParty(it); order = emptySet(); entry = emptySet(); round++ }, onChange = { order = emptySet(); entry = emptySet(); round++ })
         val mine = src.orders.filter { it.first.partyId == p.partyId }; val loose = src.time.filter { it.partyId == p.partyId }
         if (p.partyId != null && mine.isEmpty() && loose.isEmpty()) Note("Nothing is waiting to be invoiced for this customer. You can still add lines.", Modifier.padding(vertical = 6.dp))

@@ -2,17 +2,24 @@
 
 ## 0.7.0
 
-- Work orders can be split into tasks, such as Electrical and Mechanical. Time, materials and purchases go under a task, and the work order shows each task with everything in it and what it comes to
-- An invoice made from a work order with tasks lists them one by one with their totals, also when printed
-- A task can have its own hourly rate, and can be marked as finished
+- Work orders can be sorted into groups, such as Electrical and Mechanical. Time, materials and purchases stand in one list, and each group can be folded, and shows its hours and what it comes to. Quotes and invoices can have groups too
+- An invoice made from a work order with groups lists them one by one with their totals, also when printed
+- A group can have its own hourly rate, and can be marked as finished
 - Time always goes on a work order now. The customer and project come from the work order. Older time without one stays as it is and can still be changed
-- A new work order or task can be started right from the menu while punching in: type its name and press the plus
+- A new work order or group can be started right from the menu while punching in: type its name and press the plus
 - On the web page, long menus have a search box with a plus to add something new. The blue plus buttons beside them are gone
 - There is a Windows app. It works completely by itself, without a server, and can connect to one or more servers to sync. Mac and Linux come later
+- Work orders, quotes, invoices, receipts and other records save by themselves while you work, on the phone and on the web page. Only small windows where Cancel is useful, such as a payment, still have a Save button
+- On the web page, a document shows its lines with the amounts and details beside them. In a narrow window the details and amounts are on top. A button switches between the two
+- On the web page, lines have checkboxes. Selected lines can be cut, copied, pasted (also into another document), duplicated, moved to a group, moved up or down, taxed or not, and deleted. A line can be added or pasted between any two others
+- When a customer pays more than they owe, BookWatch keeps track of the credit. It can pay another invoice or be paid back
+- Credit notes: take back all or part of an invoice. The credit can be used on another invoice or paid back
+- Refunds count as less income instead of as spending
+- The green bars and colored edges that didn't mean anything are gone
 - Save is greyed out on the web page while something that is needed is still empty
-- Bringing in Timewatch turns its projects into work orders and its tasks into tasks
+- Bringing in Timewatch turns its projects into work orders and its tasks into groups
 
-Update the server first, then the app on every phone. An older server doesn't know tasks and refuses them, and an older app doesn't show them.
+Update the server first, then the app on every phone. An older server doesn't know groups and customer credit and refuses them, and an older app doesn't show them.
 
 ## 0.6.0
 

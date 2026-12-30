@@ -94,7 +94,7 @@ class Books(private val store: Store, private val documents: Documents, private 
         override val items by lazy { store.of(Tables.item, of) }
         override val vendors by lazy { store.of(Tables.itemVendor, of) }
         override fun lastTxn(partyId: String, type: String) = store.of(Tables.txn, of, "party_id = ? AND type = ?", listOf(partyId, type), "date DESC LIMIT 1").firstOrNull()
-        override fun open(type: String) = store.of(Tables.document, of, "type = ? AND status IN ('sent', 'partial', 'open')", listOf(type)).map { it to it.totalCents - documents.paidCents(it) }
+        override fun open(type: String) = store.of(Tables.document, of, "type = ? AND status IN ('sent', 'partial', 'open')", listOf(type)).map { it to it.stillOpen(documents.paidCents(it)) }.filter { it.second > 0 }
     }, today())
 
     fun problem(r: Receipt): String? = when {
@@ -284,7 +284,7 @@ class Reminders(private val store: Store, private val books: Books, private val 
         val out = ArrayList<Reminder>()
         fun day(d: String) = daysBetween(now, d).let { n -> if (n < 0) "${-n} days late" else if (n == 0) "today" else if (n == 1) "tomorrow" else "in $n days" }
 
-        store.of(Tables.document, listOf(company), "type IN ('invoice', 'bill') AND status IN ('sent', 'partial', 'open') AND due_on IS NOT NULL AND due_on <= ?", listOf(until)).forEach { d ->
+        store.of(Tables.document, listOf(company), "type IN ('invoice', 'bill') AND status IN ('sent', 'partial', 'open') AND total_cents >= 0 AND due_on IS NOT NULL AND due_on <= ?", listOf(until)).forEach { d ->
             // Money owed to us only matters once it's late; money we owe matters before.
             if (d.type == "invoice" && d.dueOn!! >= now) return@forEach
             val who = store.get(Tables.party, d.partyId)?.name ?: "No name"

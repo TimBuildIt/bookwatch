@@ -154,7 +154,7 @@ fun Form.OrderAndTask(k: Choices, order: KMutableProperty0<String?>, task: KMuta
     if (new != null) Pick("Customer of the new work order", k.customers, remember(new) { object { var v: String? get() = new.partyId; set(x) { k.setCustomer(new, x) } } }::v, onAdd = { k.setCustomer(new, k.addParty(it)) }, onChange = { onChange(new) })
     val id = order.get() ?: return
     val tasks = k.tasksOf(id, task.get())
-    if (tasks.isNotEmpty() || k.mayOrder) Pick("Task", tasks, task, none = "No task", was = k.was(Tables.task, task.get()), onAdd = if (k.mayOrder) ({ name -> task.set(k.addTask(id, name)) }) else null)
+    if (tasks.isNotEmpty() || k.mayOrder) Pick("Group", tasks, task, none = "No group", was = k.was(Tables.task, task.get()), onAdd = if (k.mayOrder) ({ name -> task.set(k.addTask(id, name)) }) else null)
 }
 
 @Composable

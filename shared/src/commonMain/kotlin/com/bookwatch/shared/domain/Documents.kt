@@ -3,6 +3,7 @@ package com.bookwatch.shared.domain
 import com.bookwatch.shared.money.lineAmount
 import com.bookwatch.shared.money.percentOf
 import com.bookwatch.shared.money.roundDiv
+import com.bookwatch.shared.schema.Credit
 import com.bookwatch.shared.schema.DocType
 import com.bookwatch.shared.schema.Document
 import com.bookwatch.shared.schema.Line
@@ -72,6 +73,31 @@ fun List<Line>.byTask(tasks: List<Task>): List<Pair<Task?, List<Line>>> {
     return (listOf<Task?>(null) + tasks).mapNotNull { t -> groups[t]?.let { t to it } }
 }
 
+/** What a payment or refund changes on what was paid for [this]: a refund on an invoice is an expense, and the other way around on a purchase invoice. */
+fun Document.signed(t: Txn): Long = if (t.type == (if (type == DocType.BILL) TxnType.EXPENSE else TxnType.INCOME)) t.amountCents else -t.amountCents
+
+/** The same for a credit: it comes in on the invoice it was used for and leaves the one it came from. */
+fun Document.signed(c: Credit): Long = (if (c.toDocumentId == id) c.amountCents else 0) - (if (c.fromDocumentId == id) c.amountCents else 0)
+
+/** What has to be paid in all. Below zero on a credit note, and nothing any more once cancelled. */
+val Document.owedCents: Long get() = when (status) { "cancelled" -> 0; "draft" -> totalCents.coerceAtLeast(0); else -> totalCents }
+
+/** A credit note is an invoice below zero: what the customer gets back. */
+val Document.isCreditNote: Boolean get() = DocKind.of(type).hasPayments && totalCents < 0
+
+/** What the customer still has coming from this one, once [paid] of it is paid. */
+fun Document.leftOver(paid: Long): Long = (paid - owedCents).coerceAtLeast(0)
+fun Document.stillOpen(paid: Long): Long = (owedCents - paid).coerceAtLeast(0)
+
+/** What a status is called on this very document: a credit note isn't paid but used up. */
+fun Document.statusText(): String = when {
+    !isCreditNote -> DocKind.of(type).statusLabel(status)
+    status == "paid" -> "Used"
+    status == "partial" -> "Partly used"
+    status == "sent" || status == "open" -> "Credit left"
+    else -> DocKind.of(type).statusLabel(status)
+}
+
 class Documents(private val store: Store, private val today: () -> String) {
 
     fun lines(documentId: String): List<Line> = store.list(Tables.line, "document_id = ?", listOf(documentId), "position, created_at")
@@ -79,12 +105,15 @@ class Documents(private val store: Store, private val today: () -> String) {
     /** The parts a work order is split into. */
     fun tasks(documentId: String): List<Task> = store.list(Tables.task, "document_id = ?", listOf(documentId), "position, created_at")
 
+    /** The tasks to show on any document: its own, and those its lines brought along from a work order. */
+    fun shownTasks(doc: Document): List<Task> = tasks(doc.id).let { own -> own + tasksOf(lines(doc.id)).filter { t -> own.none { it.id == t.id } } }
+
     /** The tasks that [lines] are under. */
     fun tasksOf(lines: List<Line>): List<Task> = lines.mapNotNull { it.taskId }.distinct().mapNotNull { store.get(Tables.task, it) }
 
     /** Adds a task to a work order, or finds the one that already has this name. */
     fun addTask(order: Document, name: String): Task {
-        if (name.isBlank()) throw BookException("Give the task a name.")
+        if (name.isBlank()) throw BookException("Give the group a name.")
         val have = tasks(order.id)
         return have.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: Tables.task.new(order.companyId) {
             documentId = order.id; this.name = name.trim(); position = (have.maxOfOrNull { it.position } ?: -1) + 1
@@ -142,6 +171,8 @@ class Documents(private val store: Store, private val today: () -> String) {
     /** Before saving an edited document: its tax stays as it was, even if the rate changed since, unless another tax or customer was picked. */
     fun checkTax(doc: Document) {
         val old = store.get(Tables.document, doc.id)
+            // A credit note gives back the tax that was charged, not what the rate is now.
+            ?: store.get(Tables.document, doc.sourceId)?.takeIf { it.type == doc.type }
         if (old != null && old.taxRateId == doc.taxRateId && old.partyId == doc.partyId) doc.taxPercent = old.taxPercent else setTax(doc, doc.taxRateId)
     }
 
@@ -158,19 +189,25 @@ class Documents(private val store: Store, private val today: () -> String) {
         doc.dueOn = doc.date?.let { addDays(it, (days ?: 30).toInt()) }
     }
 
-    /** Saves a document with exactly these [lines]; ones it had before and that are missing now are deleted. */
-    fun save(doc: Document, lines: List<Line>) = store.tx {
-        val sources = (lines(doc.id) + lines).mapNotNull { it.sourceLineId }.toSet()
+    /** Saves a document with exactly these [lines]; ones it had before and that are missing now are deleted. [added] are tasks made while editing it. */
+    fun save(doc: Document, lines: List<Line>, added: List<Task> = emptyList()) = store.tx {
+        added.filter { it.name.isNotBlank() }.forEach { it.documentId = doc.id; it.position = (tasks(doc.id).maxOfOrNull { t -> t.position } ?: -1) + 1; store.save(it) }
+        val before = lines(doc.id)
+        val sources = (before + lines).mapNotNull { it.sourceLineId }.toSet()
         val keep = lines.map { it.id }.toSet()
-        lines(doc.id).filter { it.id !in keep }.forEach { gone ->
+        before.filter { it.id !in keep }.forEach { gone ->
             store.delete(gone)
             store.list(Tables.timeEntry, "invoice_line_id = ?", listOf(gone.id)).forEach { it.invoiceId = null; it.invoiceLineId = null; it.lockedCents = null; store.save(it) }
         }
-        // On a work order only its own tasks count; other documents keep the one their line came from.
-        val own = if (doc.type == DocType.WORK_ORDER) tasks(doc.id).map { it.id }.toSet() else null
-        lines.forEachIndexed { i, l -> if (own != null && l.taskId !in own) l.taskId = null; l.documentId = doc.id; l.position = i.toLong(); store.save(l) }
+        // On a work order only its own tasks count, so a line from a quote or another work order gets one of the same name. Other documents keep the one their line came from.
+        val own = if (doc.type == DocType.WORK_ORDER) tasks(doc.id).associate { it.id to it.id }.toMutableMap<String, String?>() else null
+        lines.forEachIndexed { i, l ->
+            if (own != null) l.taskId = l.taskId?.let { id -> own.getOrPut(id) { store.get(Tables.task, id)?.takeIf { it.deletedAt == null && it.companyId == doc.companyId }?.let { addTask(doc, it.name).id } } } 
+            l.documentId = doc.id; l.position = i.toLong(); store.save(l)
+        }
         val t = totalsOf(lines, doc.taxPercent, doc.discountCents)
-        if (doc.title.isBlank()) doc.title = ReceiptParser.summary(lines.map { it.description to it.amountCents })
+        // A title made from the lines follows them until a person types their own.
+        if (doc.title.isBlank() || before.isNotEmpty() && doc.title == ReceiptParser.summary(before.map { it.description to it.amountCents })) doc.title = ReceiptParser.summary(lines.map { it.description to it.amountCents })
         doc.totalCents = t.total
         doc.taxCents = t.tax
         if (DocKind.of(doc.type).hasPayments) doc.status = paymentStatus(doc)
@@ -240,6 +277,39 @@ class Documents(private val store: Store, private val today: () -> String) {
         return made to if (toSupplier && !fromSupplier) lines.filter { it.kind == "item" || it.kind == "other" } else lines
     }
 
+    /**
+     * A new, unsaved credit note for (part of) an invoice: the same lines, taken back. What it comes to can be paid out or
+     * used on another invoice. It is an invoice below zero, so reports, stock and older apps count it right.
+     */
+    fun creditNote(doc: Document): Pair<Document, List<Line>> {
+        if (!DocKind.of(doc.type).hasPayments || doc.totalCents <= 0) throw BookException("Only an invoice can be credited.")
+        val made = new(doc.companyId, doc.type, usualTax = false) {
+            partyId = doc.partyId; projectId = doc.projectId; assetId = doc.assetId; siteAddress = doc.siteAddress; poNumber = doc.poNumber; theirNumber = doc.theirNumber
+            title = "Credit for ${doc.number}"
+            sourceId = doc.id
+            taxRateId = doc.taxRateId; taxPercent = doc.taxPercent; discountCents = -doc.discountCents
+            status = if (doc.type == DocType.BILL) "open" else "sent"
+        }
+        made.dueOn = null
+        return made to lines(doc.id).filter { it.amountCents != 0L }.map { l ->
+            Tables.line.new(doc.companyId) {
+                val own = id
+                values.putAll(l.values)
+                id = own; documentId = made.id
+                // Not a part of the work order any more, and the purchase behind it stays billed.
+                sourceLineId = null; sourceTxnId = null
+                qty = -l.qty
+                recalculate()
+            }
+        }
+    }
+
+    /** Takes lines off a document because they were moved to another one. */
+    fun takeLines(doc: Document, ids: Set<String>) = store.tx {
+        if (ids.any { store.list(Tables.timeEntry, "invoice_line_id = ?", listOf(it)).isNotEmpty() }) throw BookException("These hours belong to ${doc.number}. Copy the line instead of cutting it.")
+        save(doc, lines(doc.id).filter { it.id !in ids })
+    }
+
     /** Moves the documents these lines came from along: a quote is accepted, an order is received, a job invoiced. */
     fun refreshSources(lineIds: Set<String>) {
         lineIds.mapNotNull { store.get(Tables.line, it)?.documentId }.toSet().mapNotNull { store.get(Tables.document, it) }.filter { it.deletedAt == null }.forEach { src ->
@@ -260,12 +330,54 @@ class Documents(private val store: Store, private val today: () -> String) {
 
     fun payments(documentId: String): List<Txn> = store.list(Tables.txn, "document_id = ?", listOf(documentId), "date, created_at")
 
-    fun paidCents(doc: Document): Long = payments(doc.id).sumOf { signed(doc, it) }
+    /** Credit that was used on this invoice or taken from it. */
+    fun credits(documentId: String): List<Credit> = store.list(Tables.credit, "to_document_id = ? OR from_document_id = ?", listOf(documentId, documentId), "date, created_at")
 
-    /** A refund on an invoice is an expense, and the other way around on a purchase invoice. */
-    private fun signed(doc: Document, t: Txn): Long {
-        val normal = if (doc.type == DocType.BILL) TxnType.EXPENSE else TxnType.INCOME
-        return if (t.type == normal) t.amountCents else -t.amountCents
+    /** Payments less refunds, with the credit used on it and taken from it. */
+    fun paidCents(doc: Document): Long = payments(doc.id).sumOf { doc.signed(it) } + credits(doc.id).sumOf { doc.signed(it) }
+
+    /** What was paid for every invoice (or purchase invoice) of [companies]. */
+    private fun allPaid(companies: List<String>, type: String): List<Pair<Document, Long>> {
+        val txns = store.of(Tables.txn, companies, "document_id IS NOT NULL").groupBy { it.documentId }
+        val credits = store.of(Tables.credit, companies)
+        val into = credits.groupBy { it.toDocumentId }; val from = credits.groupBy { it.fromDocumentId }
+        return store.of(Tables.document, companies, "type = ?", listOf(type), "date, created_at")
+            .map { d -> d to txns[d.id].orEmpty().sumOf { d.signed(it) } + (into[d.id].orEmpty() + from[d.id].orEmpty()).sumOf { d.signed(it) } }
+    }
+
+    /** The invoices that were paid too much and the credit notes with something left, oldest first, and how much. */
+    fun creditLeft(companies: List<String>, type: String = DocType.INVOICE): List<Pair<Document, Long>> =
+        allPaid(companies, type).map { (d, paid) -> d to d.leftOver(paid) }.filter { it.second > 0 }
+
+    /** What the customer of [doc] has coming from their other invoices. */
+    fun creditFor(doc: Document): Long = if (doc.partyId == null) 0 else creditLeft(listOf(doc.companyId), doc.type).filter { it.first.partyId == doc.partyId && it.first.id != doc.id }.sumOf { it.second }
+
+    /** Pays [amount] of [doc] with the customer's credit, the oldest first. */
+    fun useCredit(doc: Document, amount: Long) = store.tx {
+        val open = doc.stillOpen(paidCents(doc))
+        if (doc.partyId == null) throw BookException("Pick a customer first.")
+        if (amount <= 0) throw BookException("Enter how much of the credit to use.")
+        if (amount > open) throw BookException("That is more than is still open on ${doc.number}.")
+        var left = amount
+        creditLeft(listOf(doc.companyId), doc.type).filter { it.first.partyId == doc.partyId && it.first.id != doc.id }.forEach { (source, has) ->
+            val part = minOf(left, has)
+            if (part > 0) {
+                store.save(Tables.credit.new(doc.companyId) { date = today(); partyId = doc.partyId; fromDocumentId = source.id; toDocumentId = doc.id; amountCents = part })
+                left -= part
+                refreshStatus(source.id)
+            }
+        }
+        if (left > 0) throw BookException("There isn't that much credit left.")
+        refreshStatus(doc.id)
+    }
+
+    fun deleteCredit(c: Credit) = store.tx { store.delete(c); refreshStatus(c.fromDocumentId); refreshStatus(c.toDocumentId) }
+
+    /** Paying back what was paid too much, or what a credit note comes to. */
+    fun refund(doc: Document): Txn = newPayment(doc).apply {
+        type = if (doc.type == DocType.BILL) TxnType.INCOME else TxnType.EXPENSE
+        amountCents = doc.leftOver(paidCents(doc))
+        memo = "Refund ${doc.number}"
     }
 
     private fun paymentStatus(doc: Document): String {
@@ -273,6 +385,8 @@ class Documents(private val store: Store, private val today: () -> String) {
         val paid = paidCents(doc)
         val unpaid = if (doc.type == DocType.BILL) "open" else if (doc.status == "draft") "draft" else "sent"
         return when {
+            // A credit note is settled once all of it was paid back or used.
+            doc.totalCents < 0 -> if (doc.status == "draft" && paid == 0L) "draft" else if (paid <= doc.totalCents) "paid" else if (paid < 0) "partial" else if (doc.type == DocType.BILL) "open" else "sent"
             paid <= 0 -> if (doc.totalCents == 0L && doc.status == "paid") "paid" else unpaid
             paid >= doc.totalCents -> "paid"
             else -> "partial"
@@ -290,7 +404,7 @@ class Documents(private val store: Store, private val today: () -> String) {
     fun newPayment(doc: Document): Txn = Tables.txn.new(doc.companyId) {
         type = if (doc.type == DocType.BILL) TxnType.EXPENSE else TxnType.INCOME
         date = today()
-        amountCents = (doc.totalCents - paidCents(doc)).coerceAtLeast(0)
+        amountCents = doc.stillOpen(paidCents(doc))
         accountId = store.get(Tables.company, doc.companyId)?.moneyAccountId
         memo = "${DocKind.of(doc.type).label} ${doc.number}"
         projectId = doc.projectId
@@ -313,6 +427,8 @@ class Documents(private val store: Store, private val today: () -> String) {
 
     /** Why [doc] can't be deleted, or null. */
     fun deleteProblem(doc: Document): String? = when {
+        credits(doc.id).isNotEmpty() -> "Credit was used on or from ${doc.number}. Take that off first."
+        DocKind.of(doc.type).hasPayments && store.list(Tables.document, "source_id = ? AND type = ?", listOf(doc.id, doc.type)).isNotEmpty() -> "${doc.number} has a credit note. Delete that first."
         payments(doc.id).isNotEmpty() -> "${doc.number} has payments. Delete those first."
         doc.type == DocType.WORK_ORDER && store.list(Tables.timeEntry, "work_order_id = ? AND invoice_id IS NOT NULL", listOf(doc.id)).isNotEmpty() ->
             "${doc.number} has been invoiced. Delete the invoice first."

@@ -49,8 +49,8 @@ async function choices(companyId) {
   c.order = (m) => pick('work_order_id', 'Work order', 'orders', { add: mayOrder ? async (typed) => { const r = await dialog('New work order', [{ k: 'title', label: 'What it is about', need: true, wide: true }, c.customer('party_id', { wide: true })], { company_id: companyId, title: typed || '', party_id: null }, { save: (x) => change('quickOrder', { company: companyId, title: x.title, party_id: x.party_id }) }); if (r) c.orders.push(r); return r; } : undefined, ...m });
   // The parts of the picked work order.
   const tasksOf = (r) => c.tasks.filter((t) => t.document_id === r.work_order_id);
-  c.task = (m) => ({ k: 'task_id', label: 'Task', type: 'pick', after: 'work_order_id', when: (r) => !!r.work_order_id && (mayOrder || tasksOf(r).length > 0), options: (r) => tasksOf(r).filter((t) => !t.done || t.id === r.task_id).map((t) => [t.id, t.name]), was: (id) => old[id]?.name,
-    add: mayOrder ? async (typed, r) => { const name = typed || (await dialog('New task', [{ k: 'name', label: 'Name, like Electrical', need: true, wide: true }], {}, { save: async (x) => ({ id: x.name }) }))?.id; if (!name) return null; const t = await change('addTask', { document: r.work_order_id, name }); if (!c.tasks.some((x) => x.id === t.id)) c.tasks.push(t); return t; } : undefined, ...m });
+  c.task = (m) => ({ k: 'task_id', label: 'Group', type: 'pick', after: 'work_order_id', when: (r) => !!r.work_order_id && (mayOrder || tasksOf(r).length > 0), options: (r) => tasksOf(r).filter((t) => !t.done || t.id === r.task_id).map((t) => [t.id, t.name]), was: (id) => old[id]?.name,
+    add: mayOrder ? async (typed, r) => { const name = typed || (await dialog('New group', [{ k: 'name', label: 'Name, like Electrical', need: true, wide: true }], {}, { save: async (x) => ({ id: x.name }) }))?.id; if (!name) return null; const t = await change('addTask', { document: r.work_order_id, name }); if (!c.tasks.some((x) => x.id === t.id)) c.tasks.push(t); return t; } : undefined, ...m });
   c.account = (k = 'account_id', label = 'Account', m) => pick(k, label, 'accounts', m);
   c.category = (income, m) => ({ ...pick('category_id', 'Category', 'categories', { add: add('category', 'category', CATEGORY, 'categories', { income: income ? 1 : 0 }), ...m }), options: () => c.categories.filter((x) => income === undefined || !!x.income === !!income).map((x) => [x.id, x.name]) });
   // [owner] tells whose job it is: their vehicles come first, then ours; a new one becomes theirs.
@@ -70,6 +70,9 @@ const READING = { mi: 'Miles', km: 'Kilometers', hr: 'Hours' };
 const assetName = (a) => [a.name, a.name.includes(a.plate) ? '' : a.plate].filter(Boolean).join(' · ');
 /** What a document is about, for whom, and its number last. */
 const docName = (d, parties = {}) => { const about = d.title || (d.description || '').split('\n').find((x) => x.trim())?.trim().slice(0, 60) || ''; return [about, parties[d.party_id]?.name, about ? '' : day(d.date), d.number].filter(Boolean).join(' · '); };
+/** Where a document stands. A credit note (an invoice below zero) is used up rather than paid. */
+const statusOf = (d) => ((d.type === 'invoice' || d.type === 'bill') && d.total_cents < 0 && { paid: 'Used', partial: 'Partly used', sent: 'Credit left', open: 'Credit left' }[d.status]) || DOC[d.type].status[d.status] || d.status;
+const docTag = (d) => tag(d.status, statusOf(d));
 /** The same in a list, with the number small behind it. */
 const docCell = (d) => el('span', {}, d.title || (d.description || '').split('\n')[0] || '', el('span.small.dim', { textContent: (d.title || d.description ? '  ' : '') + d.number }));
 const PARTY = [
@@ -210,7 +213,7 @@ pages.time = async () => {
     { name: 'Time', get: (e) => e.row.start_at, show: (e) => `${clock(e.row.start_at)} – ${e.row.end_at ? clock(e.row.end_at) : 'now'}` },
     { name: 'Customer', get: (e) => parties[e.row.party_id]?.name || e.row.mirror_company || '' },
     { name: 'Work order', get: (e) => { const d = docs[e.row.work_order_id]; return d ? docName(d) : ''; }, show: (e) => { const d = docs[e.row.work_order_id]; return d ? docCell(d) : ''; } },
-    data.some((e) => e.row.task_id) ? { name: 'Task', get: (e) => jobs[e.row.task_id]?.name || '' } : null,
+    data.some((e) => e.row.task_id) ? { name: 'Group', get: (e) => jobs[e.row.task_id]?.name || '' } : null,
     { name: 'Note', get: (e) => e.row.note },
     can('time') ? { name: 'Who', get: (e) => people[e.row.member_id]?.name || '' } : null,
     { name: 'Hours', num: true, get: (e) => e.seconds, show: (e) => hours(e.seconds) },
@@ -218,7 +221,7 @@ pages.time = async () => {
     seeMoney ? { name: 'Status', get: (e) => label[e.status] || e.status || '' } : null,
   ].filter(Boolean), {
     open: (e) => editTime(e.row), actions: seeMoney && can('sales', 'edit') ? [bill] : [], remove: can('time', 'own') ? 'time_entry' : null,
-    filters: [...companyFilter(), { name: 'Customer', get: (e) => e.row.party_id, label: (e) => parties[e.row.party_id]?.name || '?' }, { name: 'Work order', get: (e) => e.row.work_order_id, label: (e) => (docs[e.row.work_order_id] ? docName(docs[e.row.work_order_id]) : '?') }, { name: 'Task', get: (e) => jobs[e.row.task_id]?.name, label: (e) => jobs[e.row.task_id]?.name || '?' },
+    filters: [...companyFilter(), { name: 'Customer', get: (e) => e.row.party_id, label: (e) => parties[e.row.party_id]?.name || '?' }, { name: 'Work order', get: (e) => e.row.work_order_id, label: (e) => (docs[e.row.work_order_id] ? docName(docs[e.row.work_order_id]) : '?') }, { name: 'Group', get: (e) => jobs[e.row.task_id]?.name, label: (e) => jobs[e.row.task_id]?.name || '?' },
       { name: 'Who', get: (e) => e.row.member_id, label: (e) => people[e.row.member_id]?.name || '?' }, ...(seeMoney ? [{ name: 'Status', get: (e) => e.status, label: (e) => label[e.status] || e.status, short: true }] : [])],
   }));
   return out;
@@ -262,7 +265,7 @@ async function docList(type, group, base) {
       { name: 'Title', get: (d) => d.title || d.their_number || d.description }, { name: buying ? 'Supplier' : 'Customer', get: (d) => parties[d.party_id]?.name || '' }, { name: 'Date', date: true, first: 'desc', get: (d) => d.date, show: (d) => day(d.date) }, { name: 'Number', get: (d) => d.number, show: (d) => el('span.dim', { textContent: d.number }) },
       data.some((d) => d.asset_id) ? { name: 'Vehicle', get: (d) => cars[d.asset_id]?.name || '' } : null, data.some((d) => d.po_number) ? { name: 'PO number', get: (d) => d.po_number || '' } : null,
       type === 'invoice' || type === 'bill' ? { name: 'Due', get: (d) => d.due_on || '', show: (d) => el('span' + (d.due_on < today() && !['paid', 'cancelled'].includes(d.status) ? '.bad' : ''), { textContent: day(d.due_on) }) } : null,
-      { name: 'Status', get: (d) => t.status[d.status] || d.status, show: (d) => tag(d.status, t.status[d.status]) }, prices ? { name: 'Total', num: true, get: (d) => d.total_cents, show: (d) => cash(d, d.total_cents) } : null,
+      { name: 'Status', get: statusOf, show: docTag }, prices ? { name: 'Total', num: true, get: (d) => d.total_cents, show: (d) => cash(d, d.total_cents) } : null,
     ].filter(Boolean), { open: (d) => go('#/doc/' + d.id), total: prices ? (l) => money(l.reduce((s, d) => s + d.total_cents, 0)) : undefined, remove: can(t.area, 'edit') ? 'document' : null, filters: [...companyFilter(), { name: 'Status', get: (d) => d.status, label: (d) => t.status[d.status] || d.status, short: true }, { name: buying ? 'Supplier' : 'Customer', get: (d) => d.party_id, label: (d) => parties[d.party_id]?.name || '?' }, { name: 'Project', get: (d) => d.project_id, label: (d) => projects[d.project_id]?.name || '?' }, { name: 'Vehicle', get: (d) => d.asset_id, label: (d) => cars[d.asset_id]?.name || '?' }] })];
 }
 pages.work = (type) => docList(DOC[type] ? type : ['work_order', 'invoice', 'quote'].find((t) => can(DOC[t].area)) || 'work_order', SALES, 'work');
@@ -274,61 +277,197 @@ async function newDoc(type, more = {}) {
   draft = { ...(await desk('newDocument', { company: c, type, ...more })), fresh: true }; go('#/doc/new');
 }
 
-/** The lines of a document, editable in place. */
-async function lineTable(d, lines, k, onchange, edit, timeLines = {}, tasks = []) {
+/** Copied or cut lines, also for another document or another window. Cut ones stay where they are until they are pasted. */
+const clipboard = () => { try { return JSON.parse(localStorage.getItem('lineClip') || 'null'); } catch { return null; } };
+const setClip = (c) => { if (c) localStorage.setItem('lineClip', JSON.stringify(c)); else localStorage.removeItem('lineClip'); };
+/** Folded groups, by document and task. */
+const shut = new Set();
+const foldKey = (d, task) => d.id + (task || '');
+const arrow = (open, name, run) => el('button.fold', { type: 'button', textContent: open ? '▾' : '▸', 'aria-expanded': String(open), 'aria-label': `${open ? 'Hide' : 'Show'} ${name}`, onclick: (e) => { e.stopPropagation(); run(); } });
+const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/**
+ * The lines of a document, editable in place. [touch] is told when a person changed something. Tasks are light
+ * categories in the one table. [extras] are rows that aren't lines: a work order's time and purchases. They open in a popup;
+ * [onExtras] moves them to a task or deletes them.
+ */
+async function lineTable(d, lines, k, touch, edit, timeLines = {}, tasks = [], { sumsTo, newTask, extras = [], onExtras } = {}) {
   const buying = BUYING.includes(d.type), prices = buying ? can('purchasing', 'view', d.company_id) : can('sales', 'view', d.company_id);
-  // A work order gets a table for each of its tasks and one for the rest; an invoice made from it shows them in one table.
-  const apart = d.type === 'work_order' && tasks.length > 0, known = new Set(tasks.map((t) => t.id)), taskOf = (l) => (known.has(l.task_id) ? l.task_id : null), bodies = new Map();
-  const foot = el('div.tiles', { style: 'margin:12px 0 0' });
-  const dated = lines.some((l) => l.date);
-  const sums = () => { const t = totals(lines, d.tax_percent || 0, d.discount_cents || 0); foot.replaceChildren(...(prices ? [tile(cash(d, t.subtotal), 'Subtotal'), t.discount ? tile('−' + cash(d, t.discount), 'Discount') : null, tile(cash(d, t.tax), d.tax_percent ? `Tax ${decimal(d.tax_percent, 3)}%` : 'Tax'), tile(cash(d, t.total), 'Total')].filter(Boolean) : [])); onchange(t); };
+  const known = (id) => tasks.some((t) => t.id === id), taskOf = (l) => (known(l.task_id) ? l.task_id : null), parts = new Map(), picked = new Set();
+  let last = null, details = localStorage.getItem('lineDetails') === '1';
+  const sums = () => sumsTo?.(prices ? totals(lines, d.tax_percent || 0, d.discount_cents || 0) : null);
+  const changed = () => { touch(); draw(); };
   // What the picked tax applies to decides whether a new line is taxed.
   const rule = (kind) => { const t = k.taxes.find((x) => x.id === d.tax_rate_id); return t && (kind === 'labor' ? t.tax_labor : t.tax_materials) ? 1 : 0; };
-  const add = (l) => { lines.push({ id: uuid(), company_id: d.company_id, kind: 'other', qty: 1000, unit: '', unit_price: 0, unit_cost: 0, markup_percent: 0, taxable: rule(l.kind), description: '', ...l }); draw(); };
+  const blank = (l) => ({ id: uuid(), company_id: d.company_id, kind: 'other', qty: 1000, unit: '', unit_price: 0, unit_cost: 0, markup_percent: 0, taxable: rule(l.kind), description: '', ...l });
+  /** Puts [some] below [after], or at the end of [task] (undefined: the end of everything). */
+  function insert(some, after, task) {
+    let at = lines.length;
+    if (after) at = lines.indexOf(after) + 1;
+    else if (task !== undefined) { const i = lines.findLastIndex((l) => taskOf(l) === task); if (i >= 0) at = i + 1; }
+    lines.splice(at, 0, ...some);
+  }
+  const add = (l, after, task) => { const n = blank({ ...l, task_id: after ? taskOf(after) : task ?? null }); insert([n], after, task ?? null); if (tasks.length) shut.delete(foldKey(d, taskOf(n))); changed(); document.getElementById('l' + n.id)?.querySelector('[aria-label=Description]')?.focus(); };
+
+  // ---- Cut, copy and paste
+  const inOrder = (list) => lines.filter((l) => list.includes(l));
+  function copy(list, cut) {
+    if (cut && list.some((l) => timeLines[l.id])) throw new Error('These hours belong to this invoice. Copy the line instead of cutting it.');
+    const some = inOrder(list).map((l) => ({ ...l, task_name: tasks.find((t) => t.id === l.task_id)?.name }));
+    setClip({ cut, doc: d.id, type: d.type, company: d.company_id, lines: some });
+    // The same for a spreadsheet or an email.
+    navigator.clipboard?.writeText(some.map((l) => [l.description, decimal(l.qty, 3), l.unit, ...(prices ? [decimal(l.unit_price, 4, 2), decimal(amount(l), 2, 2)] : [])].join('\t')).join('\n')).catch(() => {});
+    picked.clear(); draw(); say(`${plural(some.length, 'line')} ${cut ? 'cut. They move once you paste them' : 'copied'}.`, true);
+  }
+  async function paste(after, task) {
+    const c = clipboard(); if (!c) return;
+    const into = after ? taskOf(after) : task;
+    if (c.cut && c.doc === d.id) {
+      const moved = c.lines.map((x) => lines.find((l) => l.id === x.id)).filter(Boolean);
+      // Pasting below one of the cut lines themselves: the nearest one above that stays put.
+      let a = after; while (a && moved.includes(a)) a = lines[lines.indexOf(a) - 1];
+      moved.forEach((l) => lines.splice(lines.indexOf(l), 1));
+      if (into !== undefined) moved.forEach((l) => { l.task_id = into; });
+      if (after && !a) lines.unshift(...moved); else insert(moved, a, into);
+    } else {
+      if (c.cut) await change('takeLines', { id: c.doc, ids: c.lines.map((l) => l.id) });
+      const own = c.company === d.company_id, made = new Map();
+      insert(c.lines.map(({ updated_at, created_at, _was, task_name, ...l }) => {
+        let t = into;
+        // At the end of everything they bring their tasks along.
+        if (t === undefined) { t = known(l.task_id) ? l.task_id : null; if (!t && task_name) { if (!made.has(task_name)) made.set(task_name, newTask(task_name).id); t = made.get(task_name); } }
+        return { ...l, id: uuid(), company_id: d.company_id, document_id: d.id, task_id: t, source_line_id: c.cut && c.type === d.type ? l.source_line_id : null, source_txn_id: c.cut && c.type === d.type ? l.source_txn_id : null, taxable: c.type === d.type && own ? l.taxable : rule(l.kind),
+          ...(own ? {} : { item_id: null, asset_id: null, project_id: null, category_id: null }) };
+      }), after, into);
+    }
+    if (c.cut) setClip(null);
+    picked.clear(); changed();
+  }
+  function remove(list) {
+    list.forEach((l) => { lines.splice(lines.indexOf(l), 1); picked.delete(l.id); });
+    changed();
+  }
+  /** One place up or down among the lines of the same task. */
+  function move(list, by) {
+    const groups = new Map(); lines.forEach((l) => { const t = taskOf(l); if (!groups.has(t)) groups.set(t, []); groups.get(t).push(l); });
+    groups.forEach((g) => {
+      const slots = g.map((l) => lines.indexOf(l)), o = by < 0 ? g : g.reverse();
+      for (let i = 1; i < o.length; i++) if (list.includes(o[i]) && !list.includes(o[i - 1])) [o[i - 1], o[i]] = [o[i], o[i - 1]];
+      (by < 0 ? o : o.reverse()).forEach((l, i) => { lines[slots[i]] = l; });
+    });
+    changed();
+  }
+  const toTask = async (list, task) => { const t = task === '-' ? null : task; list.forEach((l) => { l.task_id = t; }); inOrder(list).forEach((l) => { lines.splice(lines.indexOf(l), 1); insert([l], null, t); }); picked.clear(); shut.delete(foldKey(d, t)); changed(); };
+
+  const moveTo = async (task) => { const some = extras.filter((x) => picked.has(x.id)), list = lines.filter((l) => picked.has(l.id)); if (list.length) await toTask(list, task); if (some.length) await onExtras(some, 'move', task === '-' ? null : task); };
+  function toggle(l, shift, shown) {
+    const on = !picked.has(l.id), a = shift && last ? shown.findIndex((x) => x.id === last) : -1, b = shown.indexOf(l);
+    (a < 0 ? [l] : shown.slice(Math.min(a, b), Math.max(a, b) + 1)).forEach((x) => (on ? picked.add(x.id) : picked.delete(x.id)));
+    last = l.id; marks();
+  }
+  const pickAll = (some) => { const on = some.some((l) => !picked.has(l.id)); some.forEach((l) => (on ? picked.add(l.id) : picked.delete(l.id))); marks(); };
+  const tick = (some, label) => el('input.all', { type: 'checkbox', 'aria-label': label, checked: some.length > 0 && some.every((l) => picked.has(l.id)), onclick: () => pickAll(some) });
+  // Only the ticks and the bars change, so nothing that is being typed gets lost.
+  function marks() {
+    parts.forEach((p) => {
+      p.body.querySelectorAll('input.pick').forEach((x) => { x.checked = picked.has(x.value); x.closest('tr').classList.toggle('sel', x.checked); });
+      p.box.querySelectorAll('input.all').forEach((x) => { const some = x.closest('tr').some_(); const n = some.filter((l) => picked.has(l.id)).length; x.checked = n > 0 && n === some.length; x.indeterminate = n > 0 && n < some.length; });
+      p.bar();
+    });
+  }
+
   // Part number, purchase order, vehicle and its meter, under each line that has them or under all when asked for.
-  const DETAILS = ['part_number', 'po_number', 'asset_id', 'meter'];
-  let details = localStorage.getItem('lineDetails') === '1';
-  const sub = (l) => {
+  const DETAILS = ['part_number', 'po_number', 'asset_id', 'meter'], dated = lines.some((l) => l.date) || extras.length > 0, cells = (edit ? 1 : 0) + (dated ? 1 : 0) + 3 + (prices ? (buying ? 3 : 4) : 0);
+  const sub = (l, inside) => {
     if (!details && !DETAILS.some((x) => l[x])) return null;
-    const cells = 7 + (dated ? 1 : 0) + (apart ? 1 : 0), box = el('div.subs');
+    const box = el('div.subs');
     const fill = () => {
       const a = vehicleOf(l, k), unit = l.meter ? l.meter_unit : a ? a.meter_unit : '';
-      box.replaceChildren(...(edit ? [field({ k: 'part_number', label: 'Part number' }, l), field({ k: 'po_number', label: 'PO number' }, l),
-        field(k.asset({ label: 'Vehicle or asset', none: vehicleOf(d, k) ? `Same: ${vehicleOf(d, k).name}` : '—' }, () => d.party_id), l, () => { const x = vehicleOf(l, k); l.meter_unit = x?.meter_unit || k.distance; l.meter = null; fill(); }),
-        READING[unit] ? field({ k: 'meter', label: `${READING[unit]} on it`, type: 'tenths', empty: null }, l) : null].filter(Boolean)
+      box.replaceChildren(...(edit ? [field({ k: 'part_number', label: 'Part number' }, l, touch), field({ k: 'po_number', label: 'PO number' }, l, touch),
+        field(k.asset({ label: 'Vehicle or asset', none: vehicleOf(d, k) ? `Same: ${vehicleOf(d, k).name}` : '—' }, () => d.party_id), l, () => { const x = vehicleOf(l, k); l.meter_unit = x?.meter_unit || k.distance; l.meter = null; touch(); fill(); }),
+        READING[unit] ? field({ k: 'meter', label: `${READING[unit]} on it`, type: 'tenths', empty: null }, l, touch) : null].filter(Boolean)
         : [el('span.small.dim', { textContent: lineAbout(l, a) })]));
     };
     fill();
-    return el('tr.sub', {}, el('td', { colSpan: cells }, box));
+    return el('tr.sub' + (inside ? '.in' : ''), {}, edit ? el('td') : null, el('td', { colSpan: cells - (edit ? 1 : 0) }, box));
   };
-  const draw = () => { bodies.forEach((body, task) => fill(body, apart ? lines.filter((l) => taskOf(l) === task) : lines)); sums(); };
-  function fill(body, shown) {
-    let last = null;
-    body.replaceChildren(...shown.flatMap((l) => {
-      const task = apart ? null : taskOf(l), first = task !== last; last = task;
-      const under = sub(l);
-      const total = el('td.num', { textContent: prices ? cash(d, amount(l)) : '' });
-      const cell = (f) => (edit && !(timeLines[l.id] && f.k === 'qty') ? el('td.edit', {}, field({ ...f, bare: true }, l, () => { total.textContent = cash(d, amount(l)); sums(); })) : el(f.type ? 'td.num' : 'td', { textContent: f.type ? decimal(l[f.k] || 0, { qty: 3, price: 4, percent: 3 }[f.type]) : l[f.k] }));
-      return [first ? el('tr.group', {}, el('td', { colSpan: 9 }, el('b', { textContent: tasks.find((t) => t.id === task)?.name || 'Other' }), prices ? ` · ${cash(d, shown.filter((x) => taskOf(x) === task).reduce((s, x) => s + amount(x), 0))}` : '')) : null, el(under ? 'tr.has-sub' : 'tr', {}, dated ? el('td.small.dim', { textContent: day(l.date) }) : null, cell({ k: 'description', label: 'Description' }), cell({ k: 'qty', label: 'Quantity', type: 'qty' }), cell({ k: 'unit', label: 'Unit' }),
-        prices ? [cell({ k: 'unit_price', label: 'Price each', type: 'price' }), buying ? null : cell({ k: 'markup_percent', label: 'Markup %', type: 'percent' }), el('td', {}, el('input', { type: 'checkbox', checked: !!l.taxable, disabled: !edit, 'aria-label': 'Taxed', onchange: (e) => { l.taxable = e.target.checked ? 1 : 0; sums(); } })), total] : null,
-        apart ? el('td.edit', {}, edit ? field({ k: 'task_id', label: 'Task', type: 'select', options: () => [['', 'None'], ...tasks.map((t) => [t.id, t.name])], bare: true }, l, () => { unsaved = true; draw(); }) : null) : null,
-        edit ? el('td', {}, el('button.plain', { type: 'button', textContent: '✕', title: 'Remove line', onclick: () => { lines.splice(lines.indexOf(l), 1); unsaved = true; draw(); } })) : null), under];
-    }).filter(Boolean));
-    if (!shown.length) body.append(el('tr', {}, el('td.dim', { colSpan: 10, textContent: apart ? 'Nothing here yet.' : 'No lines yet.' })));
+  const small = (sign, title, run, cls = '') => el('button.mini' + cls, { type: 'button', title, 'aria-label': title, onclick: async (e) => { e.stopPropagation(); try { await run(); } catch (x) { say(x.message); } } }, sign);
+  const pasteSign = () => { const s = el('span'); s.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3h-4.2a3 3 0 0 0-5.6 0H5v18h14zm-7 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2zM7 8h10v2H7zm0 4h10v2H7zm0 4h6v2H7z"/></svg>'; return s; };
+
+  function draw() {
+    // The lines of a task belong together, and those in none come first.
+    if (tasks.length) { const at = (l) => tasks.findIndex((t) => t.id === l.task_id); lines.sort((a, b) => at(a) - at(b)); }
+    [...picked].forEach((id) => { if (!lines.some((l) => l.id === id) && !extras.some((x) => x.id === id)) picked.delete(id); });
+    parts.forEach((p) => p.draw()); marks(); sums();
   }
-  /** The table of one task, or of everything without one, with the buttons that add to it. */
-  const part = (task = null) => {
-  const body = el('tbody'), into = task ? { task_id: task } : {}; bodies.set(task, body);
-  const item = el('select', { 'aria-label': 'Add an item', style: 'width:auto', onchange: () => {
-    const i = k.items.find((x) => x.id === item.value); item.value = ''; if (!i) return;
-    const sell = i.markup_percent ? i.cost_price : i.sell_price;
-    add({ kind: 'item', item_id: i.id, description: [i.name, i.size].filter(Boolean).join(', '), unit: i.unit, unit_price: buying ? i.cost_price : sell, markup_percent: buying ? 0 : i.markup_percent, unit_cost: i.cost_price, part_number: i.part_number, taxable: i.taxable ? rule('item') : 0, ...into });
-  } }, el('option', { value: '', textContent: '+ Item from inventory' }), k.items.map((i) => el('option', { value: i.id, textContent: [i.name, i.size, i.part_number].filter(Boolean).join(' · ') })));
-  return [el('div.scroll', {}, el('table', {}, el('thead', {}, el('tr', {}, [...(dated ? ['Date'] : []), 'Description', 'Quantity', 'Unit', ...(prices ? ['Price each', ...(buying ? [] : ['Markup %']), 'Taxed', 'Amount'] : []), ...(apart ? ['Task'] : []), ...(edit ? [''] : [])].map((h) => el('th', { textContent: h })))), body)), edit ? el('div.tools', { style: 'margin-top:10px' }, btn('', '+ Line', () => add(into)), buying ? null : btn('', '+ Labor', () => add({ kind: 'labor', description: 'Labor', unit: 'hr', ...into })), k.items.length ? item : null, btn('plain', details ? 'Hide PO, vehicle and part number' : 'PO, vehicle and part number per line', (e) => { details = !details; localStorage.setItem('lineDetails', details ? '1' : ''); e.currentTarget.textContent = details ? 'Hide PO, vehicle and part number' : 'PO, vehicle and part number per line'; draw(); })) : null];
+  /** The table with what can be done with its lines. */
+  const part = () => {
+    const mine = () => [...lines, ...extras];
+    const body = el('tbody'), top = el('tr'), picks = el('div.tools.picked'), tools = el('div.tools', { style: 'margin:10px 0 0' });
+    top.some_ = mine;
+    const row = (l, shown, inside, cut) => {
+      const under = sub(l, inside), total = el('td.num', { textContent: prices ? cash(d, amount(l)) : '' });
+      const cell = (f) => (edit && !(timeLines[l.id] && f.k === 'qty') ? el('td.edit', {}, field({ ...f, bare: true }, l, () => { total.textContent = cash(d, amount(l)); touch(); sums(); })) : el(f.type ? 'td.num' : 'td', { textContent: f.type ? decimal(l[f.k] || 0, { qty: 3, price: 4, percent: 3 }[f.type]) : l[f.k] }));
+      return [el('tr.line' + (under ? '.has-sub' : '') + (inside ? '.in' : '') + (cut ? '.cut' : ''), { id: 'l' + l.id },
+        edit ? el('td.lead', {}, el('input.pick', { type: 'checkbox', value: l.id, 'aria-label': 'Select', onclick: (e) => toggle(l, e.shiftKey, shown) }), small('✕', 'Delete this line', () => remove([l])), small('+', 'Add a line below', () => add({}, l), '.more'), clipboard() ? small(pasteSign(), 'Paste below', () => paste(l), '.more') : null) : null,
+        dated ? el('td.small.dim', { textContent: day(l.date) }) : null, cell({ k: 'description', label: 'Description' }), cell({ k: 'qty', label: 'Quantity', type: 'qty' }), cell({ k: 'unit', label: 'Unit' }),
+        prices ? [cell({ k: 'unit_price', label: 'Price each', type: 'price' }), buying ? null : cell({ k: 'markup_percent', label: 'Markup %', type: 'percent' }), el('td', {}, el('input', { type: 'checkbox', checked: !!l.taxable, disabled: !edit, 'aria-label': 'Taxed', onchange: (e) => { l.taxable = e.target.checked ? 1 : 0; touch(); sums(); } })), total] : null), under];
+    };
+    const other = (x, shown, inside) => el('tr.line.extra.open' + (inside ? '.in' : ''), { onclick: x.open, title: 'Open' }, edit ? el('td.lead', { onclick: (e) => e.stopPropagation() }, el('input.pick', { type: 'checkbox', value: x.id, 'aria-label': 'Select', onclick: (e) => toggle(x, e.shiftKey, shown) }), x.fixed ? null : small('✕', 'Delete', () => onExtras([x], 'delete'))) : null,
+      el('td.small.dim', { textContent: day(x.date) }), el('td', {}, el('span.tag', { textContent: x.kind }), ' ' + x.text, x.about ? el('span.small.dim', { textContent: ' · ' + x.about }) : null), el('td.num', { textContent: x.qty }), el('td', { textContent: x.unit }), prices ? [el('td.num', { textContent: x.each }), buying ? null : el('td'), el('td'), el('td.num', { textContent: x.cents === null ? '' : cash(d, x.cents) })] : null);
+    function drawPart() {
+      const c = clipboard(), cut = new Set(c?.cut && c.doc === d.id ? c.lines.map((l) => l.id) : []), shown = mine(), grouped = tasks.length > 0, rows_ = [];
+      const groups = grouped ? [null, ...tasks.map((t) => t.id)] : [undefined];
+      groups.forEach((g) => {
+        const inside = g === undefined ? shown : shown.filter((l) => taskOf(l) === g), t = tasks.find((x) => x.id === g);
+        // What is in no category is simply listed first.
+        if (grouped && t) {
+          if (!inside.length && (!edit || t.document_id !== d.id)) return;
+          const open = !shut.has(foldKey(d, g)), name = t.name;
+          const headRow = el('tr.group', {}, edit ? el('td.lead', {}, tick(inside, `Select everything in ${name}`)) : null,
+            el('td', { colSpan: cells - (edit ? 1 : 0) }, el('div.fold-row', {}, arrow(open, name, () => { if (open) shut.add(foldKey(d, g)); else shut.delete(foldKey(d, g)); draw(); }), el('b', { textContent: name }), t.done ? tag('done', 'Finished') : null, el('span.dim', { textContent: [t.worked ? hours(t.worked) : plural(inside.length, 'line'), prices ? cash(d, inside.reduce((s, l) => s + (l.kind_ ? l.cents || 0 : amount(l)), 0)) : ''].filter(Boolean).join(' · ') }),
+              edit ? [small('+', `Add a line to ${name}`, () => add({}, null, g)), c ? small(pasteSign(), `Paste into ${name}`, () => paste(null, g)) : null, t.actions] : null)));
+          headRow.some_ = () => mine().filter((l) => taskOf(l) === g);
+          rows_.push(headRow);
+          if (!open) return;
+        }
+        rows_.push(...inside.flatMap((l) => (l.kind_ ? other(l, shown, !!t) : row(l, shown, !!t, cut.has(l.id)))).filter(Boolean));
+      });
+      body.replaceChildren(...rows_);
+      if (!shown.length && !rows_.length) body.append(el('tr', {}, el('td.dim', { colSpan: cells, textContent: 'No lines yet.' })));
+      top.replaceChildren(...[...(edit ? [el('th.lead', {}, tick(shown, 'Select all lines'), small('+', 'Add a line at the top', () => { const n = blank({ task_id: taskOf(lines[0] || {}) }); lines.unshift(n); changed(); document.getElementById('l' + n.id)?.querySelector('[aria-label=Description]')?.focus(); }))] : []),
+        ...[...(dated ? ['Date'] : []), 'Description', 'Quantity', 'Unit', ...(prices ? ['Price each', ...(buying ? [] : ['Markup %']), 'Taxed', 'Amount'] : [])].map((h) => el(h === 'Amount' ? 'th.num' : 'th', { textContent: h }))]);
+      if (edit) tools.replaceChildren(...[btn('', '+ Line', () => add({}, null)), buying ? null : btn('', '+ Labor', () => add({ kind: 'labor', description: 'Labor', unit: 'hr' }, null)), item, newTask ? btn('', '+ Group', async () => { const r = await dialog('New group', [{ k: 'name', label: 'Name, like Electrical', need: true, wide: true }], {}, { save: async (x) => x, label: 'Add' }); if (r) { newTask(r.name); changed(); } }) : null,
+        c ? btn('warm', `Paste ${plural(c.lines.length, 'line')}`, () => paste(null)) : null, c ? btn('plain', c.cut ? 'Don’t move them' : 'Forget the copy', () => { setClip(null); draw(); }) : null,
+        btn('plain', details ? 'Hide PO, vehicle and part number' : 'PO, vehicle and part number per line', () => { details = !details; localStorage.setItem('lineDetails', details ? '1' : ''); draw(); })].filter(Boolean));
+    }
+    const item = k.items.length ? el('select', { 'aria-label': 'Add an item', style: 'width:auto', onchange: () => {
+      const i = k.items.find((x) => x.id === item.value); item.value = ''; if (!i) return;
+      const sell = i.markup_percent ? i.cost_price : i.sell_price;
+      add({ kind: 'item', item_id: i.id, description: [i.name, i.size].filter(Boolean).join(', '), unit: i.unit, unit_price: buying ? i.cost_price : sell, markup_percent: buying ? 0 : i.markup_percent, unit_cost: i.cost_price, part_number: i.part_number, taxable: i.taxable ? rule('item') : 0 }, null);
+    } }, el('option', { value: '', textContent: '+ Item from inventory' }), k.items.map((i) => el('option', { value: i.id, textContent: [i.name, i.size, i.part_number].filter(Boolean).join(' · ') }))) : null;
+    const chosen = () => lines.filter((l) => picked.has(l.id)), others = () => extras.filter((x) => picked.has(x.id));
+    const wipe = async () => { const l = chosen(), x = others(), n = l.length + x.length; if (n > 1 && !confirm(`Delete these ${n}?`)) return; if (l.length) remove(l); if (x.length) await onExtras(x, 'delete', undefined, n > 1); };
+    const bar = () => {
+      const list = chosen(), some = others(), n = list.length + some.length; picks.hidden = !n; if (!n) { picks.replaceChildren(); return; }
+      const hold = { to: null }, does = (cls, label, run) => (list.length ? btn(cls, label, () => run(chosen())) : '');
+      picks.replaceChildren(el('b', { textContent: `${n} selected` }), does('plain', 'Cut', (l) => copy(l, true)), does('plain', 'Copy', (l) => copy(l, false)), clipboard() ? does('plain', 'Paste below', (l) => paste(l.at(-1))) : '',
+        does('plain', 'Duplicate', (l) => { l.forEach((x) => { const { updated_at, created_at, ...y } = x; insert([{ ...y, id: uuid(), source_line_id: null, source_txn_id: null }], x); }); changed(); }),
+        newTask || tasks.length ? el('div.in-bar', {}, field({ k: 'to', label: 'Move to group', none: 'Move to group…', type: 'pick', bare: true, options: () => [...tasks.map((t) => [t.id, t.name]), ['-', 'No group']], add: newTask ? async (typed) => { const name = typed || (await dialog('New group', [{ k: 'name', label: 'Name, like Electrical', need: true, wide: true }], {}, { save: async (x) => x, label: 'Add' }))?.name; return name ? newTask(name) : null; } : undefined }, hold, () => { if (hold.to) moveTo(hold.to).catch((e) => say(e.message)); })) : '',
+        does('plain', '↑', (l) => move(l, -1)), does('plain', '↓', (l) => move(l, 1)), prices && list.length ? does('plain', list.every((l) => l.taxable) ? 'Not taxed' : 'Taxed', (l) => { const on = l.every((x) => x.taxable) ? 0 : 1; l.forEach((x) => { x.taxable = on; }); changed(); }) : '',
+        btn('danger', 'Delete', wipe), btn('plain', 'Cancel', () => { picked.clear(); marks(); }));
+    };
+    const box = el('div', { onkeydown: (e) => {
+      if (e.target.matches('textarea, select, input:not([type=checkbox])') || !picked.size) return;
+      const key = e.key.toLowerCase(), run = (f) => { e.preventDefault(); Promise.resolve().then(f).catch((x) => say(x.message)); };
+      if (e.ctrlKey || e.metaKey) { if (key !== 'v' && !chosen().length) return; if (key === 'c') run(() => copy(chosen(), false)); else if (key === 'x') run(() => copy(chosen(), true)); else if (key === 'v' && clipboard()) run(() => paste(chosen().at(-1))); } else if (key === 'delete') run(wipe);
+    } }, edit ? picks : null, el('div.scroll', {}, el('table.lines', {}, el('thead', {}, top), body)), edit ? tools : null);
+    parts.set(null, { body, box, bar, draw: drawPart });
+    return box;
   };
-  const box = apart ? null : card('Lines', part(), foot);
-  if (box) draw();
-  return { box, part, foot, sums, draw };
+  const box = card('', part());
+  draw();
+  return { box, sums, draw };
 }
 /** The small print of a line: its part number, purchase order, vehicle and meter. */
 const lineAbout = (l, a) => [l.part_number && `Part ${l.part_number}`, l.po_number && `PO ${l.po_number}`, a && a.name, l.meter ? `${decimal(l.meter, 1)} ${l.meter_unit}` : ''].filter(Boolean).join(' · ');
@@ -359,66 +498,158 @@ async function follow(d, lines, key) {
   lines.forEach((l) => { l.taxable = r.taxable[l.id]; });
   return true;
 }
+/**
+ * Saves a page by itself a moment after every change, and before the page is left. [run] does the saving, [show] says how
+ * it stands. What can't be saved stays on the page and is tried again with the next change.
+ */
+let saver = null;
+function autosave(run, show) {
+  let timer, going = null, dirty = false;
+  const once = async () => { dirty = false; show('Saving…'); try { await run(); if (!dirty) unsaved = false; show(dirty ? 'Saving…' : 'Saved'); return true; } catch (e) { dirty = true; show('Not saved: ' + e.message, true); return false; } };
+  const now = async () => { clearTimeout(timer); while (going) await going; if (!dirty) return true; going = once(); const ok = await going; going = null; return ok && dirty ? now() : ok; };
+  return (saver = { now, touch: () => { dirty = true; unsaved = true; clearTimeout(timer); timer = setTimeout(now, 700); }, stop: async () => { clearTimeout(timer); while (going) await going; dirty = false; unsaved = false; } });
+}
+/** Before something that needs what is on the page to be stored. */
+const flush = async () => { if (saver && !(await saver.now())) throw new Error('What you changed can’t be saved yet. Look at the top of the page.'); };
+
+/** The lines beside the details when there is room for both, otherwise the details above them. The button is for when that guess is wrong; it is remembered for wide and narrow windows apart. */
+function docLayout(main, side) {
+  const box = el('div.doc', {}, el('div.doc-main', {}, main), el('div.doc-side', {}, side)), flip = btn('plain', '', () => { const [key, usual, now] = state(); const next = now === 'side' ? 'top' : 'side'; if (next === usual) localStorage.removeItem(key); else localStorage.setItem(key, next); apply(); });
+  const state = () => { const wide = box.clientWidth >= 1040, key = 'docLayout.' + (wide ? 'wide' : 'narrow'), usual = wide ? 'side' : 'top'; return [key, usual, box.clientWidth < 700 ? 'top' : localStorage.getItem(key) || usual]; };
+  const apply = () => { if (!box.clientWidth) return; const now = state()[2]; box.classList.toggle('side', now === 'side'); flip.textContent = now === 'side' ? 'Details on top' : 'Details on the right'; flip.hidden = box.clientWidth < 700; };
+  new ResizeObserver(apply).observe(box);
+  return { box, flip };
+}
+/** The amounts of a document, one under the other. */
+const amounts = (rows_) => el('table.sums', {}, rows_.filter(Boolean).map(([label, value, cls]) => el('tr' + (cls ? '.' + cls : ''), {}, el('td', { textContent: label }), el('td.num', { textContent: value }))));
+const totalRows = (d, t) => (t ? [t.discount || t.tax ? ['Subtotal', cash(d, t.subtotal)] : null, t.discount ? ['Discount', cash(d, -t.discount)] : null, d.tax_percent || t.tax ? [d.tax_percent ? `Tax ${decimal(d.tax_percent, 3)}%` : 'Tax', cash(d, t.tax)] : null, ['Total', cash(d, t.total), 'big']] : []);
+
 pages.doc = async (id) => {
   const fresh = id === 'new';
   if (fresh && !draft) { go('#/work'); return []; }
-  const full = fresh ? draft : await desk('document', { id }), d = { ...full.document }, lines = full.lines.map((l) => ({ ...l })), t = DOC[d.type], c = d.company_id;
+  let full = fresh ? draft : await desk('document', { id });
+  const d = { ...full.document }, lines = full.lines.map((l) => ({ ...l })), t = DOC[d.type], c = d.company_id;
   const k = await choices(c), edit = can(t.area, 'edit', c), parties = await names('party'), people = await names('member');
-  const save = async () => { const r = await change('saveDocument', { document: d, lines }); unsaved = false; draft = null; say('Saved.', true); go('#/doc/' + r.id); };
-  const tasks = full.tasks || [], lt = await lineTable(d, lines, k, () => {}, edit, {}, tasks), order = d.type === 'work_order' && !fresh;
-  const editTask = async (t) => {
-    if (unsaved) throw new Error('Save your changes first.');
-    const list = [{ k: 'name', label: 'Name, like Electrical', need: true, wide: true }, can('sales', 'view', c) ? k.rate({ label: 'Hourly rate', none: 'The work order’s' }) : null, t.id ? { k: 'done', label: 'Finished: not offered for new time', type: 'bool' } : null, { k: 'notes', label: 'Notes', type: 'area', wide: true }];
-    const ok = await dialog(t.id ? 'Task' : 'New task', list, { ...t }, { save: (x) => change('save', { table: 'task', row: x }), remove: t.id ? () => change('delete', { table: 'task', id: t.id }) : null, extra: () => (t.id ? [el('p.dim.small', { textContent: 'Deleting a task keeps its time, lines and purchases on the work order.' })] : []) });
+  const tasks = [...(full.tasks || [])], order = d.type === 'work_order' && !fresh, pays = d.type === 'invoice' || d.type === 'bill';
+  const title = el('h1'), state = el('span.small.dim'), status = el('span'), sumBox = el('div.card.amounts'), payBox = el('div');
+  let shown = null;
+  const one = () => (pays && d.total_cents < 0 ? 'Credit note' : t.one);
+  const heads = () => { title.textContent = d.updated_at ? `${one()} ${d.number}` : 'New ' + one().toLowerCase(); status.replaceChildren(d.updated_at ? docTag(d) : ''); };
+
+  // ---- Saving
+  // An empty line that was just added waits until something is on it.
+  const empty = (l) => !l.updated_at && !l.description && !l.unit_price && !l.item_id && !l.part_number;
+  const save = async () => {
+    const sent = { ...d }, r = await change('saveDocument', { document: d, lines: lines.filter((l) => !empty(l)), tasks: tasks.filter((x) => x.fresh).map(({ actions, worked, fresh: _, ...x }) => x) });
+    const { lines: stored, tasks: known, ...now } = r;
+    // What the server worked out, unless it was changed again in the meantime.
+    for (const key of Object.keys(now)) if (d[key] === sent[key]) d[key] = now[key];
+    stored.forEach((s) => { const l = lines.find((x) => x.id === s.id); if (l) { l.updated_at = s.updated_at; l.created_at = s.created_at; } });
+    tasks.forEach((x) => { const s = known.find((y) => y.id === x.id); if (s) { Object.assign(x, s); if (x.fresh) { delete x.fresh; dress(x); lt.draw(); } } });
+    draft = null;
+    if (location.hash === '#/doc/new') { history.replaceState(null, '', '#/doc/' + d.id); here = location.hash; heads(); grown = true; settle(); return; }
+    heads(); if (!form.contains(document.activeElement)) fill();
+    if (location.hash === '#/doc/' + d.id) { full = await desk('document', { id: d.id }); rest(); }
+  };
+  // A new one gets the rest of its page (payments, files, time) once nobody is typing in it any more.
+  let grown = false;
+  const settle = () => setTimeout(() => { if (grown && !lay.box.contains(document.activeElement?.closest('input, textarea, select, [popover]')) && !$('dialog') && location.hash === '#/doc/' + d.id) { grown = false; flush().then(render).catch(() => { grown = true; }); } }, 50);
+  const auto = edit ? autosave(save, (text, bad) => { state.textContent = text; state.className = bad ? 'bad small' : 'small dim'; }) : null;
+  const touch = () => auto?.touch();
+  if (edit && !fresh) state.textContent = 'Changes are saved by themselves';
+  // One made from another document already has all it needs; an empty one waits until something is filled in.
+  if (edit && fresh && !lines.length) state.textContent = 'Saved as soon as you fill something in';
+  /** After something that changes more than this page's own fields. */
+  const after = async (run) => { await flush(); await run(); render(); };
+
+  const newTask = (name) => {
+    const have = tasks.find((x) => x.name.toLowerCase() === name.trim().toLowerCase()); if (have) return have;
+    const n = { id: uuid(), company_id: c, document_id: d.id, name: name.trim(), notes: '', rate_id: null, done: 0, position: tasks.length ? Math.max(...tasks.map((x) => x.position)) + 1 : 0, fresh: true };
+    tasks.push(n); dress(n);
+    return n;
+  };
+  // A work order's hours and purchases stand in the same table as its lines.
+  const prices = can('sales', 'view', c), pay = can('money', 'edit', c), spent = (x) => (x.type === 'income' ? -1 : 1) * x.amount_cents;
+  const extras = !order ? [] : [
+    ...full.expenses.map((x) => ({ id: x.id, kind_: 'txn', kind: 'Purchase', task_id: x.task_id, date: x.date, text: [parties[x.party_id]?.name, x.memo].filter(Boolean).join(', '), about: x.billable ? '' : 'not charged on', qty: '', unit: '', each: '', cents: spent(x), fixed: !pay, open: () => editTxn(x) })),
+    ...full.time.map((e) => { const w = full.worth[e.id] || {}, h = (w.seconds || 0) / 3600; return { id: e.id, kind_: 'time_entry', kind: 'Time', task_id: e.task_id, date: isoDay(new Date(e.start_at)), text: [people[e.member_id]?.name, e.note].filter(Boolean).join(', '), about: [`${clock(e.start_at)} – ${e.end_at ? clock(e.end_at) : 'now'}`, e.invoice_id ? 'invoiced' : e.billable === 0 ? 'not charged' : ''].filter(Boolean).join(' · '), qty: h.toFixed(2), unit: 'hr', each: prices && h >= 0.01 && w.cents ? cash(d, Math.round(w.cents / h)) : '', cents: w.cents ?? null, fixed: !can('time', 'own', c) || !!e.invoice_id, open: () => editTime(e) }; })];
+  const onExtras = async (some, what, task, asked) => {
+    if (what === 'delete') {
+      if (!asked && !confirm(some.length === 1 ? 'Delete this?' : `Delete these ${some.length}?`)) return;
+      await flush();
+      for (const table_ of ['txn', 'time_entry']) { const ids = some.filter((x) => x.kind_ === table_).map((x) => x.id); if (ids.length) { const r = await change('deleteAll', { table: table_, ids }); if (r.problems.length) say(r.problems.join(' ')); } }
+    } else { await flush(); await change('toTask', { document: d.id, task, time: some.filter((x) => x.kind_ === 'time_entry').map((x) => x.id), txns: some.filter((x) => x.kind_ === 'txn').map((x) => x.id) }); }
+    render();
+  };
+  // What can be done with a task stands behind its name.
+  const dress = (x) => {
+    x.worked = (full.taskSums || []).find((s) => s.task_id === x.id)?.seconds || 0;
+    x.actions = x.fresh || x.document_id !== d.id ? [] : [edit ? el('button.mini', { type: 'button', textContent: 'Edit', onclick: () => editTask(x).catch((e) => say(e.message)) }) : null, order && !x.done && can('time', 'own', c) ? el('button.mini', { type: 'button', textContent: 'Punch in', onclick: () => flush().then(() => punchIn(d, x)).catch((e) => say(e.message)) }) : null];
+  };
+  tasks.forEach(dress);
+  const lt = await lineTable(d, lines, k, touch, edit, {}, tasks, { extras, onExtras, sumsTo: (s) => { shown = s; drawSums(); }, newTask: edit ? newTask : undefined });
+  const form = el('div'), fill = () => {
+    form.replaceChildren(fields(docFields(d, k), d, async (key) => { touch(); try { if (key === 'asset_id') { await vehiclePicked(d, lines, k); fill(); lt.draw(); } else if (await follow(d, lines, key)) { fill(); lt.draw(); } else lt.sums(); } catch (e) { say(e.message); } }));
+    if (!edit) form.querySelectorAll('input,select,textarea,button').forEach((x) => { x.disabled = true; });
+  };
+  const editTask = async (x) => {
+    await flush();
+    const list = [{ k: 'name', label: 'Name, like Electrical', need: true, wide: true }, order && can('sales', 'view', c) ? k.rate({ label: 'Hourly rate', none: 'The work order’s' }) : null, order && x.id ? { k: 'done', label: 'Finished: not offered for new time', type: 'bool' } : null, { k: 'notes', label: 'Notes', type: 'area', wide: true }];
+    const ok = await dialog(x.id ? 'Group' : 'New group', list, { ...x }, { save: ({ actions, worked, ...y }) => change('save', { table: 'task', row: y }), remove: x.id ? () => change('delete', { table: 'task', id: x.id }) : null, extra: () => (x.id ? [el('p.dim.small', { textContent: 'Deleting a group keeps its time, lines and purchases on the work order.' })] : []) });
     if (ok) render();
   };
-  const form = el('div'), fill = () => form.replaceChildren(fields(docFields(d, k), d, async (key) => { unsaved = true; try { if (key === 'asset_id') { await vehiclePicked(d, lines, k); fill(); lt.draw(); } else if (await follow(d, lines, key)) { fill(); lt.draw(); } else lt.sums(); } catch (e) { say(e.message); } }));
-  fill();
-  if (!edit) form.querySelectorAll('input,select,textarea,button').forEach((x) => { x.disabled = true; });
   const convert = (type) => async () => {
-    if (unsaved) throw new Error('Save your changes first.');
+    await flush();
     if (type === 'invoice' && d.type === 'work_order') { go(`#/invoice?company=${c}&party=${d.party_id || ''}&orders=${d.id}`); return; }
     draft = { ...(await desk('convert', { id: d.id, type })), fresh: true }; go('#/doc/new');
   };
-  const out = [head(`${fresh ? 'New ' + t.one.toLowerCase() : t.one} ${d.number}`, fresh ? null : tag(d.status, t.status[d.status]),
-    edit ? btn('go', 'Save', save) : null, fresh || BUYING.includes(d.type) && d.type !== 'purchase_order' ? null : btn('', 'Print or PDF', () => print(d, lines, parties[d.party_id], tasks)),
-    fresh ? null : full.next.filter((n) => can(DOC[n.type].area, 'edit', c)).map((n) => btn('warm', '→ ' + n.label, convert(n.type))),
-    !fresh && d.type === 'work_order' && can('time', 'own', c) ? btn('go', 'Punch in', () => punchIn(d)) : null, order && edit ? btn('', '+ Task', () => editTask({ company_id: c, document_id: d.id, name: '', notes: '', rate_id: null, position: tasks.length ? Math.max(...tasks.map((x) => x.position)) + 1 : 0 })) : null,
-    edit && !fresh ? btn('danger', 'Delete', async () => { if (!confirm(`Delete ${d.number}?`)) return; await change('delete', { table: 'document', id: d.id }); unsaved = false; go(BUYING.includes(d.type) ? '#/buy/' + d.type : '#/work/' + d.type); }) : null)];
-  if (full.duplicate) out.push(el('p.bad', { textContent: 'Another document has this number too.' }));
-  out.push(card('', form)); if (lt.box) out.push(lt.box);
-  lt.box?.addEventListener('input', () => { unsaved = true; });
-  if (fresh) return out;
-  if (d.type === 'invoice' || d.type === 'bill') {
-    const left = d.total_cents - full.paid;
-    out.push(card('Payments', el('div.tiles', {}, tile(cash(d, full.paid), 'Paid'), tile(cash(d, left), left < 0 ? 'Paid too much' : 'Still open')), el('table', {}, full.payments.map((p) => el('tr.open', { onclick: () => editTxn(p) }, el('td', { textContent: day(p.date) }), el('td', { textContent: [p.method, p.check_number && '#' + p.check_number, p.memo].filter(Boolean).join(' · ') }), el('td.num', { textContent: cash(d, p.amount_cents) })))), can('money', 'edit', c) ? btn('go', '+ Payment', () => payment(d, k)) : null));
+
+  // ---- Amounts, and what is paid
+  const cashier = can('money', 'edit', c);
+  function drawSums() {
+    const paid = full.paid || 0, now = shown ? shown.total : d.total_cents, left = now - paid;
+    sumBox.hidden = !shown && !full.unbilled;
+    const cents = (kind) => extras.filter((x) => x.kind_ === kind && x.cents).reduce((s, x) => s + x.cents, 0), secs = (full.taskSums || []).reduce((s, x) => s + x.seconds, 0);
+    // On a work order everything in the table counts; its tax is worked out on the invoice.
+    if (order && extras.length) { const time = cents('time_entry'), bought = cents('txn'); sumBox.replaceChildren(amounts([shown ? ['Materials and charges', cash(d, shown.subtotal)] : null, bought ? ['Purchases', cash(d, bought)] : null, secs ? ['Time · ' + hours(secs), prices ? cash(d, time) : ''] : null, shown?.discount ? ['Discount', cash(d, -shown.discount)] : null, shown ? ['Total before tax', cash(d, shown.subtotal - shown.discount + bought + time), 'big'] : null, full.unbilled && prices ? ['Ready to invoice', cash(d, full.unbilled)] : null])); return; }
+    sumBox.replaceChildren(amounts([...totalRows(d, shown), ...(pays && !fresh && shown && d.status !== 'cancelled' ? [paid ? [paid < 0 ? 'Paid back' : 'Paid', cash(d, Math.abs(paid))] : null, left < 0 ? ['Credit left', cash(d, -left), 'big'] : ['Still open', cash(d, left), 'big']] : []),
+      order && full.unbilled && can('sales', 'view', c) ? ['Ready to invoice, before tax', cash(d, full.unbilled), 'big'] : null]));
   }
-  if (d.type === 'work_order') {
-    const sums = Object.fromEntries((full.taskSums || []).map((s) => [s.task_id, s])), under = (x) => (tasks.some((t) => t.id === x.task_id) ? x.task_id : null), prices = can('sales', 'view', c);
-    const time = (l) => (l.length ? el('table', {}, l.map((e) => el('tr.open', { onclick: () => editTime(e) }, el('td', { textContent: day(isoDay(new Date(e.start_at))) }), el('td', { textContent: `${clock(e.start_at)} – ${e.end_at ? clock(e.end_at) : 'now'}` }), el('td', { textContent: people[e.member_id]?.name || '' }), el('td', { textContent: e.note }), el('td', { textContent: e.invoice_id ? 'Invoiced' : '' })))) : null);
-    const bought = (l) => (l.length ? el('table', {}, l.map((x) => el('tr.open', { onclick: () => editTxn(x) }, el('td', { textContent: day(x.date) }), el('td', { textContent: parties[x.party_id]?.name || '' }), el('td', { textContent: x.memo }), el('td', { textContent: x.billable ? 'Charged on' : '' }), el('td.num', { textContent: cash(d, x.amount_cents) })))) : null);
-    const buy = (task) => (can('money', 'edit', c) ? btn('warm', '+ Purchase', () => editTxn({ company_id: c, work_order_id: d.id, task_id: task, project_id: d.project_id, billable: 1 }, 'expense')) : null);
-    if (tasks.length) {
-      // Each task with everything that is in it, then what is in none.
-      [...tasks, null].forEach((t) => {
-        const id = t?.id || null, s = sums[id], mine = { time: full.time.filter((e) => under(e) === id), bought: full.expenses.filter((x) => under(x) === id) };
-        if (!t && !mine.time.length && !mine.bought.length && !lines.some((l) => under(l) === null)) return;
-        const box = card('', el('div.head', { style: 'margin-bottom:8px' }, el('h2', { style: 'flex:1;margin:0' }, t ? t.name : 'Not in a task', t?.done ? [' ', tag('done', 'Finished')] : null), s ? el('b', { textContent: [s.seconds ? hours(s.seconds) : '', prices ? cash(d, s.total) : ''].filter(Boolean).join(' · ') }) : null,
-          t && edit ? btn('plain', 'Edit task', () => editTask(t)) : null, t && !t.done && can('time', 'own', c) ? btn('go', 'Punch in', () => punchIn(d, t)) : null),
-        t?.notes ? el('p.dim', { style: 'white-space:pre-line', textContent: t.notes }) : null, el('h3', { textContent: 'Materials and charges' }), lt.part(id),
-        mine.time.length ? el('h3', { textContent: `Time · ${hours(s?.seconds || 0)}${prices && s?.labor ? ' · ' + cash(d, s.labor) : ''}` }) : null, time(mine.time), can('money', 'view', c) ? [el('h3', { textContent: 'Purchases' }), bought(mine.bought), buy(id)] : null);
-        box.addEventListener('input', () => { unsaved = true; }); out.push(box);
-      });
-      lt.draw(); if (prices) out.push(card('Materials and charges together', lt.foot));
-    } else {
-      out.push(card(`Time · ${hours(sums[null]?.seconds || 0)}`, time(full.time)));
-      if (can('money', 'view', c)) out.push(card('Purchases for this job', bought(full.expenses), buy(null)));
-    }
-    if (can('sales', 'view', c) && full.unbilled) out.push(el('p', {}, 'Ready to invoice: ', el('b', { textContent: cash(d, full.unbilled) }), ' before tax'));
+  function drawPay() {
+    if (!pays || fresh) return;
+    const back = d.total_cents < 0, { open = 0, over = 0 } = full.left || {}, who = parties[d.party_id]?.name || 'This customer';
+    const rows_ = [...full.payments.map((p) => ({ date: p.date, text: [p.type === (d.type === 'bill' ? 'income' : 'expense') ? 'Refund' : '', p.method, p.check_number && '#' + p.check_number, p.memo].filter(Boolean).join(' · '), cents: p.type === (d.type === 'bill' ? 'income' : 'expense') ? -p.amount_cents : p.amount_cents, open: () => editTxn(p) })),
+      ...(full.credits || []).map((x) => ({ date: x.date, text: `${x.cents > 0 ? 'Credit from' : 'Credit used on'} ${x.other?.number || '?'}`, cents: x.cents, open: () => go('#/doc/' + x.other?.id), undo: x.id }))].sort((a, b) => a.date.localeCompare(b.date));
+    payBox.replaceChildren(card(back ? 'Paid back or used' : 'Payments', rows_.length ? el('table', {}, rows_.map((r) => el('tr.open', { onclick: r.open }, el('td', { textContent: day(r.date) }), el('td', { textContent: r.text }), el('td.num', { textContent: cash(d, r.cents) }), el('td.num', {}, r.undo && cashier ? btn('plain', 'Take off', async () => { if (!confirm('Take this credit off again?')) return; await after(() => change('delete', { table: 'credit', id: r.undo })); }) : null)))) : el('p.dim', { textContent: 'None yet.' }),
+      over > 0 && d.status !== 'draft' ? el('p', {}, el('b', { textContent: cash(d, over) }), d.type === 'bill' ? ' is credit with this supplier. Use it on another purchase invoice, or record what they pay back.' : ` is credit for ${who}. It can pay another invoice, or be paid back.`) : null,
+      open > 0 && full.credit > 0 ? el('p', {}, d.type === 'bill' ? 'We have ' : `${who} has `, el('b', { textContent: cash(d, full.credit) }), ' of credit.') : null,
+      cashier ? el('div.tools', { style: 'margin:0' }, back ? null : btn('go', '+ Payment', async () => { await flush(); await payment(d, k); }), open > 0 && full.credit > 0 ? btn('', 'Use credit', async () => {
+        await flush();
+        const ok = await dialog('Use credit on ' + d.number, [{ k: 'cents', label: `How much of the ${cash(d, full.credit)}`, type: 'money', need: true }], { cents: Math.min(open, full.credit) }, { label: 'Use', save: (x) => change('useCredit', { id: d.id, cents: x.cents }).then(() => true) }); if (ok) render();
+      }) : null, over > 0 ? btn('warm', 'Pay back ' + cash(d, over), async () => { await flush(); await payment(d, k, true); }) : null) : null));
+    // The row itself opens something, so its button mustn't.
+    payBox.querySelectorAll('td button').forEach((b) => b.addEventListener('click', (e) => e.stopPropagation()));
   }
-  if (full.made.length) out.push(card('Made from this', el('table', {}, full.made.map((m) => el('tr.open', { onclick: () => go('#/doc/' + m.id) }, el('td', { textContent: `${DOC[m.type].one} ${m.number}` }), el('td', { textContent: day(m.date) }), el('td', {}, tag(m.status, DOC[m.type].status[m.status])))))));
-  out.push(await files('document', d, edit));
-  return out;
+  const rest = () => { drawSums(); drawPay(); };
+
+  fill(); heads();
+  const main = [], buttons = [state,
+    BUYING.includes(d.type) && d.type !== 'purchase_order' ? null : btn('', 'Print or PDF', async () => { await flush(); await print(d, lines.filter((l) => !empty(l)), parties[d.party_id], tasks); }),
+    fresh ? null : full.next.filter((n) => can(DOC[n.type].area, 'edit', c) && !(pays && d.total_cents < 0)).map((n) => btn('warm', '→ ' + n.label, convert(n.type))),
+    !fresh && pays && edit && d.total_cents > 0 && d.status !== 'draft' ? btn('', 'Credit note', async () => { await flush(); draft = { ...(await desk('creditNote', { id: d.id })), fresh: true }; go('#/doc/new'); }, { title: 'Take back all or part of it' }) : null,
+    order && can('time', 'own', c) ? btn('go', 'Punch in', async () => { await flush(); await punchIn(d); }) : null, order && pay ? btn('warm', '+ Purchase', async () => { await flush(); await editTxn({ company_id: c, work_order_id: d.id, project_id: d.project_id, billable: 1 }, 'expense'); }) : null];
+  if (full.duplicate) main.push(el('p.bad', { textContent: 'Another document has this number too.' }));
+  main.push(lt.box);
+  if (!fresh) {
+    rest(); if (pays) main.push(payBox);
+    if (full.made.length) main.push(card('Made from this', el('table', {}, full.made.map((m) => el('tr.open', { onclick: () => go('#/doc/' + m.id) }, el('td', { textContent: `${pays && m.total_cents < 0 ? 'Credit note' : DOC[m.type].one} ${m.number}` }), el('td', { textContent: day(m.date) }), el('td', {}, docTag(m)), el('td.num', { textContent: m.total_cents ? cash(m, m.total_cents) : '' }))))));
+    main.push(await files('document', d, edit));
+  }
+  const lay = docLayout(main, [sumBox, card('', form)]);
+  lay.box.addEventListener('focusout', settle);
+  if (edit && fresh && lines.length) touch();
+  buttons.push(lay.flip, edit && !fresh ? btn('danger', 'Delete', async () => { if (!confirm(`Delete ${d.number}?`)) return; await auto.stop(); await change('delete', { table: 'document', id: d.id }); go(BUYING.includes(d.type) ? '#/buy/' + d.type : '#/work/' + d.type); }) : null);
+  return [el('div.head', {}, title, status, buttons), lay.box];
 };
 /** The lines with the name of their task and what it comes to above each group. */
 function inTasks(lines, tasks) {
@@ -426,9 +657,10 @@ function inTasks(lines, tasks) {
   if (!groups.some(([t]) => t)) return lines;
   return groups.flatMap(([t, l]) => [{ heading: tasks.find((x) => x.id === t)?.name || 'Other', cents: l.reduce((s, x) => s + amount(x), 0) }, ...l]);
 }
-async function payment(d, k) {
-  const t = await desk('newPayment', { id: d.id });
-  const ok = await dialog(`Payment for ${d.number}`, [{ k: 'date', label: 'Date', type: 'date', need: true }, { k: 'amount_cents', label: 'Amount', type: 'money', need: true }, k.account('account_id', d.type === 'bill' ? 'Paid from' : 'Into account'), { k: 'method', label: 'How', type: 'pick', options: () => ['Check', 'Cash', 'Card', 'Bank transfer', 'Other'].map((x) => [x, x]) }, { k: 'check_number', label: 'Check number' }, { k: 'memo', label: 'Memo', wide: true }], t, { save: (x) => change('savePayment', { id: d.id, txn: x }) });
+/** Money for an invoice, or [back] to the customer. */
+async function payment(d, k, back = false) {
+  const t = await desk(back ? 'refund' : 'newPayment', { id: d.id });
+  const ok = await dialog(`${back ? 'Refund' : 'Payment'} for ${d.number}`, [{ k: 'date', label: 'Date', type: 'date', need: true }, { k: 'amount_cents', label: 'Amount', type: 'money', need: true }, k.account('account_id', (d.type === 'bill') !== back ? 'Paid from' : 'Into account'), { k: 'method', label: 'How', type: 'pick', options: () => ['Check', 'Cash', 'Card', 'Bank transfer', 'Other'].map((x) => [x, x]) }, { k: 'check_number', label: 'Check number' }, { k: 'memo', label: 'Memo', wide: true }], t, { save: (x) => change('savePayment', { id: d.id, txn: x }) });
   if (ok) render();
 }
 
@@ -441,12 +673,12 @@ async function print(d, lines, party, tasks = []) {
   const dated = lines.some((l) => l.date);
   const line = (a, b) => el('tr', {}, el('td', { textContent: a }), el('td.num', { textContent: b }));
   const paper = el('div.paper', {},
-    el('header', {}, el('div', {}, logo ? preview(logo) : null, el('b', { textContent: own.name }), el('pre', { textContent: [own.address, own.phone, own.email].filter(Boolean).join('\n') })), el('div', { style: 'text-align:right' }, el('h1', { textContent: DOC[d.type].one }), el('div', { textContent: d.number }), el('div', { textContent: day(d.date) }), d.due_on ? el('div', { textContent: 'Due ' + day(d.due_on) }) : null)),
+    el('header', {}, el('div', {}, logo ? preview(logo) : null, el('b', { textContent: own.name }), el('pre', { textContent: [own.address, own.phone, own.email].filter(Boolean).join('\n') })), el('div', { style: 'text-align:right' }, el('h1', { textContent: d.type === 'invoice' && d.total_cents < 0 ? 'Credit note' : DOC[d.type].one }), el('div', { textContent: d.number }), el('div', { textContent: day(d.date) }), d.due_on ? el('div', { textContent: 'Due ' + day(d.due_on) }) : null)),
     el('div', { style: 'display:flex;gap:60px;margin-bottom:20px' }, el('div', {}, el('b', { textContent: party?.name || '' }), el('pre', { textContent: [party?.contact, party?.address].filter(Boolean).join('\n') })), d.site_address ? el('div', {}, el('b', { textContent: 'Job' }), el('pre', { textContent: d.site_address })) : null),
     d.po_number || car ? el('p', { textContent: [d.po_number && `PO ${d.po_number}`, car && [car.name, [car.year, car.make, car.model].filter(Boolean).join(' '), car.plate, car.serial && `VIN/serial ${car.serial}`].filter((x, i, l) => x && l.indexOf(x) === i).join(', '), d.meter ? `${decimal(d.meter, 1)} ${d.meter_unit}` : ''].filter(Boolean).join(' · ') }) : null,
     d.title ? el('h3', { textContent: d.title }) : null, d.description ? el('pre', { textContent: d.description }) : null,
     el('table', {}, el('thead', {}, el('tr', {}, [...(dated ? ['Date'] : []), 'Description', 'Quantity', ...(priced ? ['Price', 'Amount'] : [])].map((h) => el(['Date', 'Description'].includes(h) ? 'th' : 'th.num', { textContent: h })))), el('tbody', {}, inTasks(lines, tasks).map((l) => { if (l.heading) return el('tr', {}, el('td', { colSpan: (dated ? 3 : 2) + (priced ? 1 : 0) }, el('b', { textContent: l.heading })), priced ? el('td.num', {}, el('b', { textContent: cash(d, l.cents) })) : null); const each = l.markup_percent ? Math.round(l.unit_price * (1 + l.markup_percent / 100000)) : l.unit_price; return el('tr', {}, dated ? el('td', { textContent: day(l.date) }) : null, el('td', {}, l.description, lineAbout(l, cars[l.asset_id]) ? el('div.small.dim', { textContent: lineAbout(l, cars[l.asset_id]) }) : null), el('td.num', { textContent: `${decimal(l.qty, 3)} ${l.unit}` }), priced ? [el('td.num', { textContent: (cur(d) || '$') + decimal(each, 4, 2) }), el('td.num', { textContent: cash(d, amount(l)) })] : null); }))),
-    priced ? el('div.totals', {}, el('table', {}, line('Subtotal', cash(d, t.subtotal)), t.discount ? line('Discount', '−' + cash(d, t.discount)) : null, d.tax_percent ? line(`Tax ${decimal(d.tax_percent, 3)}%`, cash(d, t.tax)) : null, line('Total', cash(d, t.total)), paid ? [line('Paid', '−' + cash(d, paid)), line('Balance due', cash(d, t.total - paid))] : null)) : null,
+    priced ? el('div.totals', {}, el('table', {}, line('Subtotal', cash(d, t.subtotal)), t.discount ? line('Discount', '−' + cash(d, t.discount)) : null, d.tax_percent ? line(`Tax ${decimal(d.tax_percent, 3)}%`, cash(d, t.tax)) : null, line('Total', cash(d, t.total)), paid ? [line(paid < 0 ? 'Paid back or used' : 'Paid', cash(d, -paid)), line(t.total < paid ? 'Credit' : 'Balance due', cash(d, Math.abs(t.total - paid)))] : null)) : null,
     d.terms ? el('pre', { style: 'margin-top:26px', textContent: d.terms }) : null);
   document.body.append(paper);
   if (logo) await new Promise((r) => { setTimeout(r, 600); });
@@ -476,10 +708,11 @@ pages.invoice = async (_, q) => {
     d = { ...data.document }; lines = data.lines;
     if (kept) for (const key of touched) d[key] = kept[key];
     unsaved = lines.length > 0;
-    const lt = await lineTable(d, lines, k, () => {}, true, data.timeLines, data.tasks || []);
+    const sumBox = el('div.card.amounts'), lt = await lineTable(d, lines, k, () => { unsaved = true; }, true, data.timeLines, data.tasks || [], { sumsTo: (s) => sumBox.replaceChildren(amounts(totalRows(d, s))) });
     const form = el('div'), fillForm = () => form.replaceChildren(fields(docFields(d, k).filter((x) => x && !['party_id', 'status'].includes(x.k)), d, async (key) => { touched.add(key); if (key === 'asset_id') { touched.add('meter').add('meter_unit'); d.party_id = pick.party_id; } try { if (key === 'asset_id') { await vehiclePicked(d, lines, k); fillForm(); lt.draw(); if (d.party_id !== pick.party_id) { pick.party_id = d.party_id; drawOpt(); redraw(); } } else if (await follow(d, lines, key)) lt.draw(); else lt.sums(); } catch (e) { say(e.message); } }));
     fillForm();
-    box.replaceChildren(lt.box, card('Invoice', form, pick.orders.size ? field({ k: 'on', label: 'Close work orders that have nothing left to invoice', type: 'bool' }, close) : null));
+    const lay = docLayout([lt.box], [sumBox, card('', form, pick.orders.size ? field({ k: 'on', label: 'Close work orders that have nothing left to invoice', type: 'bool' }, close) : null)]);
+    box.replaceChildren(el('div.tools', { style: 'justify-content:flex-end' }, lay.flip), lay.box);
   };
   // Time of picked work orders comes along even when single entries were picked as well.
   const withOrders = async (ids) => (pick.orders.size ? [...new Set([...ids, ...(await rows('time_entry', null, true)).filter((e) => pick.orders.has(e.work_order_id) && !e.invoice_id && e.billable && e.end_at).map((e) => e.id)])] : ids);
@@ -493,7 +726,7 @@ pages.invoice = async (_, q) => {
     const r = await change('commitInvoice', { document: d, lines, timeLines: data.timeLines, orders: [...pick.orders], close: !!close.on });
     unsaved = false; say(`Invoice ${r.number} saved.`, true); go('#/doc/' + r.id);
   };
-  return [head('New invoice', btn('go', 'Save invoice', () => save('sent')), btn('plain', 'Save as draft', () => save('draft'))), card('', optBox), choose, box];
+  return [head('New invoice', btn('go', 'Create invoice', () => save('sent')), btn('plain', 'Create as draft', () => save('draft'))), card('', optBox), choose, box];
 };
 
 // ---- Money
@@ -547,8 +780,9 @@ pages.receipts = async (id) => {
     // What was left out of the stored text has its usual value.
     const read = (x) => JSON.parse(x.lines || '[]').map((l) => ({ qty: 1000, partNumber: '', poNumber: '', ...l }));
     let items = read(r), details = items.some((l) => l.poNumber || l.assetId || l.projectId);
-    const store = () => { r.lines = JSON.stringify(items); unsaved = true; sums(); };
-    const take = (x) => { Object.assign(r, x); items = read(r); unsaved = true; draw(); };
+    const state = el('span.small.dim'), auto = edit ? autosave(async () => { const x = await change('save', { table: 'receipt', row: r }); r.updated_at = x.updated_at; r.created_at = x.created_at; }, (text, bad) => { state.textContent = text; state.className = bad ? 'bad small' : 'small dim'; }) : null, touch = () => auto?.touch();
+    const store = () => { r.lines = JSON.stringify(items); touch(); sums(); };
+    const take = (x) => { Object.assign(r, x); items = read(r); touch(); draw(); };
     const sums = () => {
       const listed = items.reduce((s, l) => s + l.amountCents, 0), rest = r.total_cents - listed, tax = rest === r.tax_cents;
       foot.replaceChildren(...(items.length ? [`Listed ${money_(listed)}`, rest ? ` + ${tax ? 'sales tax' : 'everything else, with tax'} ${money_(rest)}` : '', ' = ', el('b', { textContent: `total ${money_(r.total_cents)}` })] : []));
@@ -563,7 +797,7 @@ pages.receipts = async (id) => {
       form.replaceChildren(fields([who, r.party_id ? null : { k: 'vendor_name', label: 'Name on it' }, { k: 'date', label: 'Date', type: 'date' }, { k: 'total_cents', label: r.total_cents < 0 ? 'Total (minus: we got it back)' : 'Total', type: 'money' },
         r.kind === 'check' ? { k: 'check_number', label: 'Check number' } : { k: 'tax_cents', label: 'Sales tax in it', type: 'money' }, k.account('account_id', income ? 'Into account' : 'Paid from'),
         { k: 'document_id', label: income ? 'Pays our invoice' : 'Pays their invoice', type: 'pick', none: 'None', options: () => fits().map((d) => [d.id, `${docName(d, parties)} · ${money_(d.total_cents)}`]), was: (x) => { const d = open.find((o) => o.id === x); return d && docName(d, parties); } },
-        r.document_id ? null : k.category(income), { k: 'memo', label: 'Title', wide: true }, { k: 'po_number', label: 'PO number' }, { k: 'their_number', label: 'Their number' }, k.project(), income ? null : k.order(), income ? null : k.task(), k.asset()], r, (key) => { unsaved = true; if (['party_id', 'document_id', 'asset_id'].includes(key)) draw(); else sums(); }));
+        r.document_id ? null : k.category(income), { k: 'memo', label: 'Title', wide: true }, { k: 'po_number', label: 'PO number' }, { k: 'their_number', label: 'Their number' }, k.project(), income ? null : k.order(), income ? null : k.task(), k.asset()], r, (key) => { touch(); if (['party_id', 'document_id', 'asset_id'].includes(key)) draw(); else sums(); }));
       what.hidden = !!r.document_id; drawItems();
     }
     function drawItems() {
@@ -578,12 +812,12 @@ pages.receipts = async (id) => {
         })))) : '',
         foot, el('div.tools', { style: 'margin:10px 0 0' }, btn('', '+ Line', () => { items.push({ description: '', amountCents: Math.max(0, r.total_cents - r.tax_cents - items.reduce((s, l) => s + l.amountCents, 0)), qty: 1000, partNumber: '', poNumber: '' }); store(); drawItems(); }),
           items.length ? btn('plain', details ? 'Hide PO and vehicle' : 'PO, vehicle and category per line', () => { details = !details; drawItems(); }) : null,
-          items.length ? btn('plain', 'Title from these', () => { r.memo = summary(items); unsaved = true; draw(); }) : null));
+          items.length ? btn('plain', 'Title from these', () => { r.memo = summary(items); touch(); draw(); }) : null));
       sums();
     }
-    draw(); unsaved = false;
+    draw();
     if (!edit) [way, form, what].forEach((b) => b.querySelectorAll('input,select,textarea,button').forEach((x) => { x.disabled = true; }));
-    return [el('div.head', {}, title, edit ? [btn('go', 'Approve', async () => { await change('approve', { receipt: r }); unsaved = false; say('Added to the books.', true); next(); }), btn('plain', 'Save for later', async () => { await change('save', { table: 'receipt', row: r }); unsaved = false; say('Saved.', true); next(); })] : null, can('purchasing', 'own', c) ? btn('danger', 'Delete', async () => { if (confirm('Delete this and its picture?')) { await change('delete', { table: 'receipt', id }); unsaved = false; next(); } }) : null),
+    return [el('div.head', {}, title, edit ? [btn('go', 'Approve', async () => { await auto.stop(); await change('approve', { receipt: r }); say('Added to the books.', true); next(); }), list.length > 1 ? btn('plain', 'Next one', async () => { await flush(); next(); }) : null, state] : null, can('purchasing', 'own', c) ? btn('danger', 'Delete', async () => { if (confirm('Delete this and its picture?')) { await auto?.stop(); await change('delete', { table: 'receipt', id }); next(); } }) : null),
       el('div.receipt', {}, el('div.card', {}, pics.length ? pics.map((a) => preview(a, true)) : el('p.dim', { textContent: 'No picture.' })), el('div', {}, el('div.card', {}, el('h2', { textContent: 'Check what was read' }), r.direction ? null : el('p.bad', { textContent: `This check doesn't say clearly whether we got it or wrote it. Pick one:` }), way, form),
         el('details.card', {}, el('summary', { textContent: 'The text on it' }), el('pre.small', { style: 'white-space:pre-wrap', textContent: r.raw_text }), edit && r.raw_text ? btn('plain', 'Read it again', async () => { if (confirm('Read it again? What you changed here is replaced.')) take(await desk('readAgain', { receipt: r })); }) : null))), what];
   }
@@ -621,10 +855,10 @@ async function editPerson(p) {
   return editRow('party', 'Person or business', [...PARTY, can('sales', 'view', p.company_id) ? k.rate({ label: 'Hourly rate', none: 'The company’s usual' }) : null, can('money', 'view', p.company_id) ? k.category(false, { label: 'Usual category when we buy there' }) : null], p);
 }
 pages.people = async () => {
-  const list = await rows('party'), edit = can('contacts', 'edit');
+  const list = await rows('party'), edit = can('contacts', 'edit'), credit = can('money') && can('sales') ? await desk('creditLeft') : {};
   const add = async () => { const c = await forCompany('contacts'); if (!c) return; const r = await editPerson({ company_id: c }); if (r) go('#/contact/' + r.id); };
   return [head('People', edit ? btn('go', '+ Person or business', add) : null),
-    table('people', list, [{ name: 'Name', first: 'asc', get: (p) => p.name + (p.archived ? ' (archived)' : '') }, { name: 'Kind', get: (p) => kindsOf(p).map((x) => KIND[x]).join(', '), show: (p) => el('span', {}, kindsOf(p).map((x) => el('span.tag', { textContent: KIND[x], style: 'margin-right:4px' }))) }, { name: 'Contact', get: (p) => p.contact }, { name: 'Phone', get: (p) => p.phone }, { name: 'Email', get: (p) => p.email }, { name: 'Address', get: (p) => p.address }], {
+    table('people', list, [{ name: 'Name', first: 'asc', get: (p) => p.name + (p.archived ? ' (archived)' : '') }, { name: 'Kind', get: (p) => kindsOf(p).map((x) => KIND[x]).join(', '), show: (p) => el('span', {}, kindsOf(p).map((x) => el('span.tag', { textContent: KIND[x], style: 'margin-right:4px' }))) }, { name: 'Contact', get: (p) => p.contact }, { name: 'Phone', get: (p) => p.phone }, { name: 'Email', get: (p) => p.email }, { name: 'Address', get: (p) => p.address }, Object.keys(credit).length ? { name: 'Credit', num: true, get: (p) => credit[p.id] || 0, show: (p) => (credit[p.id] ? cash(p, credit[p.id]) : '') } : null].filter(Boolean), {
       open: (p) => go('#/contact/' + p.id), actions: [{ label: 'Share as contact file', run: shareContacts }], remove: edit ? 'party' : null,
       filters: [...companyFilter(), { name: 'Customer or supplier', get: (p) => { const x = kindsOf(p); return x.length ? x : ['none']; }, label: (p, x) => KIND[x], short: true }, { name: 'Archived', get: (p) => (p.archived ? 'Archived' : 'In use'), short: true }] })];
 };
@@ -636,11 +870,13 @@ pages.contact = async (id) => {
   const c = p.company_id, edit = can('contacts', 'edit', c), mine = (t) => rows(t, { party_id: id }, true).catch(() => []);
   const [docs, cars, projects, txns] = await Promise.all([mine('document'), mine('asset'), mine('project'), mine('txn')]);
   const line = (h, ...cells) => el('tr.open', { onclick: () => go(h) }, cells.map((x) => (x instanceof Node ? el('td', {}, x) : el('td', { textContent: x }))));
+  const credits = can('money', 'view', c) && can('sales', 'view', c) ? await desk('creditOf', { party: id }) : [], credit = credits.reduce((s, x) => s + x.cents, 0), from = credits.map((x) => x.document);
   const known = [[p.contact], [p.phone, 'tel:'], [p.email, 'mailto:'], [p.address]].filter(([t]) => t);
   return [head(p.name, kindsOf(p).map((x) => tag('', KIND[x])), btn('', 'Share contact', () => shareContacts([p])), edit ? btn('', 'Edit', async () => { const r = await editPerson(p); if (r === true) go('#/people'); else if (r) render(); }) : null),
+    credit ? card('', el('b', { textContent: cash(p, credit) }), ' of credit. Use it on the page of an open invoice, or pay it back from the invoice it came from: ', from.map((x, i) => [i ? ', ' : '', el('a', { href: '#/doc/' + x.id, textContent: x.number })])) : null,
     known.length || p.notes ? card('', known.map(([t, link]) => el('p', { style: 'white-space:pre-line' }, link ? el('a', { href: link + t, textContent: t }) : t)), p.notes ? el('p.dim', { style: 'white-space:pre-line', textContent: p.notes }) : null) : null,
     can('assets', 'view', c) ? card('Vehicles and assets', cars.length ? el('table', {}, cars.map((a) => line('#/asset/' + a.id, el('b', { textContent: a.name }), [a.year, a.make, a.model].filter(Boolean).join(' '), a.plate))) : el('p.dim', { textContent: 'None yet.' }), can('assets', 'edit', c) ? btn('plain', '+ Vehicle or asset', () => newAsset({ company_id: c, party_id: id })) : null) : null,
-    docs.length ? table('contact-docs', docs, [{ name: 'Title', get: (d) => d.title || d.their_number }, { name: 'Kind', get: (d) => DOC[d.type].one }, { name: 'Date', date: true, first: 'desc', get: (d) => d.date, show: (d) => day(d.date) }, { name: 'Number', get: (d) => d.number }, { name: 'Status', get: (d) => DOC[d.type].status[d.status], show: (d) => tag(d.status, DOC[d.type].status[d.status]) }, { name: 'Total', num: true, get: (d) => d.total_cents, show: (d) => cash(d, d.total_cents) }], { title: 'Quotes, orders, invoices', open: (d) => go('#/doc/' + d.id), filters: [{ name: 'Kind', get: (d) => d.type, label: (d) => DOC[d.type].one, short: true }, { name: 'Status', get: (d) => DOC[d.type].status[d.status], short: true }] }) : null,
+    docs.length ? table('contact-docs', docs, [{ name: 'Title', get: (d) => d.title || d.their_number }, { name: 'Kind', get: (d) => DOC[d.type].one }, { name: 'Date', date: true, first: 'desc', get: (d) => d.date, show: (d) => day(d.date) }, { name: 'Number', get: (d) => d.number }, { name: 'Status', get: statusOf, show: docTag }, { name: 'Total', num: true, get: (d) => d.total_cents, show: (d) => cash(d, d.total_cents) }], { title: 'Quotes, orders, invoices', open: (d) => go('#/doc/' + d.id), filters: [{ name: 'Kind', get: (d) => d.type, label: (d) => DOC[d.type].one, short: true }, { name: 'Status', get: (d) => DOC[d.type].status[d.status], short: true }] }) : null,
     projects.length ? card('Projects', el('table', {}, projects.map((x) => line('#/project/' + x.id, x.name, x.status === 'closed' ? 'Finished' : 'Active')))) : null,
     txns.length ? card('Money', el('table', {}, txns.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 50).map((t) => el('tr.open', { onclick: () => editTxn(t) }, el('td', { textContent: day(t.date) }), el('td', { textContent: t.memo }), el('td.num', { textContent: cash(t, signed(t)) }))))) : null,
     await files('party', p, edit)];
@@ -724,7 +960,7 @@ pages.project = async (id) => {
   const f = await desk('project', { id }), p = f.project, seeMoney = can('money', 'view', p.company_id), pts = await names('party');
   return [head(p.name, can('projects', 'edit', p.company_id) ? btn('', 'Edit', async () => { const r = await editRow('project', 'Project', PROJECT(await choices(p.company_id)), p); if (r === true) go('#/projects'); else if (r) render(); }) : null), el('p.dim', { textContent: [pts[p.party_id]?.name, p.notes].filter(Boolean).join(' · ') }),
     el('div.tiles', {}, tile(hours(f.hours * 3600), 'Worked'), seeMoney ? [tile(cash(p, f.labor), 'Labor cost'), tile(cash(p, f.purchases), 'Purchases'), tile(cash(p, f.cost), p.budget_cents ? `Cost of ${cash(p, p.budget_cents)} budget` : 'Cost in total'), tile(cash(p, f.invoiced), 'Invoiced'), tile(cash(p, f.profit), 'Profit')] : null),
-    card('Work orders, quotes, invoices', el('table', {}, f.documents.map((d) => el('tr.open', { onclick: () => go('#/doc/' + d.id) }, el('td', {}, docCell(d)), el('td', { textContent: DOC[d.type].one }), el('td', {}, tag(d.status, DOC[d.type].status[d.status])), el('td.num', { textContent: d.total_cents ? cash(d, d.total_cents) : '' }))))), seeMoney ? card('Income and expenses', el('table', {}, f.txns.map((t) => el('tr.open', { onclick: () => editTxn(t) }, el('td', { textContent: day(t.date) }), el('td', { textContent: pts[t.party_id]?.name || '' }), el('td', { textContent: t.memo }), el('td.num', { textContent: cash(t, signed(t)) }))))) : null, await files('project', p, can('projects', 'edit', p.company_id))];
+    card('Work orders, quotes, invoices', el('table', {}, f.documents.map((d) => el('tr.open', { onclick: () => go('#/doc/' + d.id) }, el('td', {}, docCell(d)), el('td', { textContent: DOC[d.type].one }), el('td', {}, docTag(d)), el('td.num', { textContent: d.total_cents ? cash(d, d.total_cents) : '' }))))), seeMoney ? card('Income and expenses', el('table', {}, f.txns.map((t) => el('tr.open', { onclick: () => editTxn(t) }, el('td', { textContent: day(t.date) }), el('td', { textContent: pts[t.party_id]?.name || '' }), el('td', { textContent: t.memo }), el('td.num', { textContent: cash(t, signed(t)) }))))) : null, await files('project', p, can('projects', 'edit', p.company_id))];
 };
 
 // ---- Statistics, on Home
@@ -736,7 +972,7 @@ async function statistics() {
     const text = [['Kind', 'Name', 'Amount'], ...s.incomeBy.map((x) => [q('Income'), q(x.name), n(x.cents)]), ...s.spendingBy.map((x) => [q('Spending'), q(x.name), n(x.cents)]), [q('Result'), q('Profit'), n(s.profit)], [q('Owed on'), q('Sales tax'), n(s.tax)]].map((r) => r.join(',')).join('\r\n');
     el('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/csv' })), download: `BookWatch ${span(sumPeriod)[2]}.csv` }).click();
   })), stepper(sumPeriod, ['month', 'year']),
-  el('div.tiles', {}, tile(money(s.income), 'Income'), tile(money(s.spending), 'Spending'), tile(money(s.profit), s.profit < 0 ? 'Loss' : 'Profit'), tile(money(s.tax), 'Sales tax'), tile(hours(s.seconds), 'Worked'), tile(money(s.earned), 'Worth of work'), tile(money(s.owedToUs), 'Customers owe us'), tile(money(s.weOwe), 'We owe suppliers')),
+  el('div.tiles', {}, tile(money(s.income), 'Income'), tile(money(s.spending), 'Spending'), tile(money(s.profit), s.profit < 0 ? 'Loss' : 'Profit'), tile(money(s.tax), 'Sales tax'), tile(hours(s.seconds), 'Worked'), tile(money(s.earned), 'Worth of work'), tile(money(s.owedToUs), 'Customers owe us'), s.credit ? tile(money(s.credit), 'Customers’ credit') : null, tile(money(s.weOwe), 'We owe suppliers')),
   sumPeriod.kind === 'year' ? card('Per month', monthChart(s.months)) : null, el('div.two', {}, card('Where the money went', bars(s.spendingBy, true)), card('Where it came from', bars(s.incomeBy))), el('p.dim', { textContent: s.basis })];
 }
 
@@ -786,7 +1022,7 @@ pages.settings = async () => {
   if (c && can('admin', 'view', c)) {
     out.push(card('History', el('p.dim', { textContent: 'Everything anyone has changed in this company: who, when, and what it was before.' }), btn('', 'Show the history', () => go('#/history/' + c))));
     const conflicts = (await rows('conflict', null, true)).filter((x) => x.company_id === c && !x.resolved);
-    if (conflicts.length) out.push(card('Changed on two devices at once', el('p.dim', { textContent: 'The later change was kept. This is what the other one said.' }), el('table', {}, conflicts.map((x) => el('tr', {}, el('td', { textContent: `${x.table_name}: ${x.column_name.replace(/_/g, ' ')}` }), el('td', { textContent: `Kept: ${x.kept ?? ''}` }), el('td', { textContent: `Other: ${x.lost ?? ''}` }), el('td.num', {}, btn('plain', 'OK', async () => { await change('save', { table: 'conflict', row: { ...x, resolved: 1 } }); render(); })))))));
+    if (conflicts.length) out.push(card('Changed on two devices at once', el('p.dim', { textContent: 'The later change was kept. This is what the other one said.' }), el('table', {}, conflicts.map((x) => el('tr', {}, el('td', { textContent: x.what }), el('td', { textContent: `Kept: ${x.kept ?? ''}` }), el('td', { textContent: `Other: ${x.lost ?? ''}` }), el('td.num', {}, btn('plain', 'OK', async () => { await change('save', { table: 'conflict', row: { ...x, what: undefined, resolved: 1 } }); render(); })))))));
   }
   const about = await call('GET', '/updates' + (checkNow ? '?now=1' : '')); const asked = checkNow; checkNow = false;
   if (about.newer.length) out.splice(1, 0, newer(about));
@@ -848,6 +1084,7 @@ async function render() {
   nav.classList.remove('show');
   nav.replaceChildren(el('div.brand', {}, el('img', { src: '/icon.svg', alt: '' }), 'BookWatch'), ...MENU.filter((m) => !m || m[2]()).map((m) => (m ? el('a' + (m[0] === '#/' + (PARENT[page] || page) ? '.on' : ''), { href: m[0] }, m[1], m[0] === '#/receipts' && waiting ? el('span.count', { textContent: waiting }) : null) : el('hr'))));
   const box = $('#page');
+  if (!unsaved) saver = null;
   try {
     const content = await pages[page](arg, new URLSearchParams(query));
     if (mine !== turn) return;
@@ -900,12 +1137,13 @@ async function start() {
   } catch (e) { $('#app').replaceChildren(el('div.card.enter', {}, el('p.bad', { textContent: e.message }), btn('', 'Try again', start))); }
 }
 let here = location.hash;
-addEventListener('hashchange', () => {
+addEventListener('hashchange', async () => {
   if (location.hash === here) return;
-  if (unsaved && !confirm('Leave without saving?')) { history.replaceState(null, '', here); return; }
-  unsaved = false; here = location.hash; if (S.state) render();
+  if (unsaved && saver) await saver.now();
+  if (unsaved && !confirm(saver ? 'This can’t be saved yet. Leave it and lose what you changed?' : 'Leave without creating it?')) { history.replaceState(null, '', here); return; }
+  await saver?.stop(); unsaved = false; here = location.hash; if (S.state) render();
 });
-addEventListener('beforeunload', (e) => { if (unsaved) e.preventDefault(); });
+addEventListener('beforeunload', (e) => { saver?.now(); if (unsaved) e.preventDefault(); });
 // Changes made elsewhere show up when you come back to the page.
 let left = 0;
 // The desktop app says when a sync brought something.

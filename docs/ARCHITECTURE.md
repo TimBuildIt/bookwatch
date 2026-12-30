@@ -58,7 +58,11 @@ and runs the same shared code on it. Web and app can't calculate differently, an
 made at each start keeps other programs out), on its own SQLite database, and syncs like a phone. One page to maintain,
 and nothing in it needs a server. The browser inside is Chromium (JCEF), packed with the app.
 
-**A work order is split by `task`.** Time, lines, purchases and receipts point at a task of their work order. What a task
+**Credit is worked out from the payments.** An invoice that got more than its total has credit left; a `credit` row says how much of
+it was used on another invoice. A credit note is an invoice below zero, so older apps can still read it. Phones keep an old
+invoice as long as it has credit left.
+
+**A work order is sorted by `task`** (people see "Group"; the table keeps its name so older apps still sync). Time, lines, purchases and receipts point at a task of their work order. What a task
 comes to is worked out (`Billing.tasks`). Time must have a work order; `TimeBook.problem` is the one place that says so,
 with the exceptions for older and imported time.
 

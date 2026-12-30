@@ -287,6 +287,18 @@ class Txn(t: TableDef<Txn>) : Entity(t) {
     var theirNumber by text()
 }
 
+/**
+ * What was paid too much on one invoice, or given back with a credit note, and then used to pay another of the same
+ * customer. No money moves, so it isn't a [Txn]. What is left of a credit is worked out, never stored.
+ */
+class Credit(t: TableDef<Credit>) : Entity(t) {
+    var date by text()
+    var partyId by optText()
+    var fromDocumentId by text()
+    var toDocumentId by text()
+    var amountCents by number()
+}
+
 /** Splits a transaction. When a transaction has splits, they add up to it and reports use them. */
 class TxnSplit(t: TableDef<TxnSplit>) : Entity(t) {
     var txnId by text()
@@ -486,6 +498,7 @@ object Tables {
     val moneyAccount = TableDef("money_account", ::MoneyAccount)
     val category = TableDef("category", ::Category)
     val txn = TableDef("txn", ::Txn)
+    val credit = TableDef("credit", ::Credit)
     val txnSplit = TableDef("txn_split", ::TxnSplit)
     val item = TableDef("item", ::Item)
     val itemVendor = TableDef("item_vendor", ::ItemVendor)
@@ -501,7 +514,7 @@ object Tables {
     /** Parents before the rows that point at them: this is the order changes are sent in, and the server checks each against its parent. */
     val all: List<TableDef<*>> = listOf(
         company, member, rate, taxRate, category, moneyAccount, party, project, item, itemVendor, stockMove, asset,
-        document, task, line, timeEntry, timePause, txn, txnSplit, servicePlan, assetEvent, receipt, attachment, conflict,
+        document, task, line, timeEntry, timePause, txn, credit, txnSplit, servicePlan, assetEvent, receipt, attachment, conflict,
     )
     private val byName = all.associateBy { it.name }
     fun byName(name: String): TableDef<*>? = byName[name]
@@ -514,6 +527,7 @@ object Tables {
         "time_pause" to listOf("entry_id"),
         "document" to listOf("type", "party_id", "project_id", "asset_id"),
         "txn" to listOf("date", "document_id"),
+        "credit" to listOf("from_document_id", "to_document_id"),
         "txn_split" to listOf("txn_id"),
         "item_vendor" to listOf("item_id"),
         "stock_move" to listOf("item_id"),

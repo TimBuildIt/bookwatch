@@ -47,7 +47,7 @@ object ClosedYears {
         return when (table) {
             "document" -> if (row["type"] in listOf(DocType.INVOICE, DocType.BILL, DocType.GOODS_RECEIPT)) date(row["date"]) else null
             "line" -> of("document", row["document_id"])
-            "txn", "stock_move", "asset_event" -> date(row["date"])
+            "txn", "credit", "stock_move", "asset_event" -> date(row["date"])
             "txn_split" -> of("txn", row["txn_id"])
             "time_pause" -> of("time_entry", row["entry_id"])
             "receipt" -> of("txn", row["txn_id"])

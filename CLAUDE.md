@@ -183,6 +183,8 @@ On the web page (desktop) every list has its search, filter and Sort boxes in a 
 - **Paging animation:** swiping between periods (calendar weeks, months, years) works like a pager: as the current period slides away, the next one is already there sliding in with the finger. Letting go never snaps: a quick flick moves on even if it was short, a slow release moves on past a fifth of the way and otherwise glides back, and quick swipes in a row each count. This glide plays even when the phone has animations turned off. The title changes as soon as the next period is more than halfway in.
 - **Delete:** every selection bar's pencil (or bar) offers Delete, always with a confirmation.
 - **Pickers:** a menu for picking a record has a search box at its top with a plus beside it: type to search, and the plus adds what was typed when it isn't there. Never put a separate plus button next to a field.
+- **Saving:** pages save by themselves: a moment after a change, when they are left, and when the app goes to the background. No Save button on a work order, invoice, receipt or any other record. Only a popup or page where cancelling is useful has one (a payment, a time entry, a count, someone's permissions, creating an invoice from work). What can't be saved yet says so and asks before it is left.
+- **Color means something:** no colored bars or edges just for looks. A colored edge says a state (late, running low, paid).
 - **Dialogs:** Save always closes the dialog. If what is typed can't be saved, Save is greyed out rather than doing nothing.
 
 **Core priorities:** Reliable data, offline operation, independent company servers, self-hosting, cross-platform support, and long-term maintainability.
@@ -208,15 +210,17 @@ Everything above is the general direction. This part says what BookWatch is. **W
 
 - **Work orders are the center.** Time, materials and expenses go onto a work order. A work order becomes one or more invoices. A project is only a way to group work orders and costs to see what something cost.
 - **Time always goes on a work order** (`TimeBook.problem`), which brings its own customer and project. Only older time, imports and copies kept for another company may lack one. Never add a way to record time without one.
-- **Tasks split a work order** (`task`: Electrical, Mechanical, …). Time, lines, purchases and receipts can name a task of their own work order; without one they belong to the work order as a whole. Work orders, invoices and prints show them task by task (`Billing.tasks`, `byTask`). A task's rate goes before the work order's. Deleting a task keeps what was on it.
+- **Groups are light categories in a work order** (Electrical, Mechanical, …), not separate parts. The table and the code call them `task`, which older apps sync with; everything a person reads says "Group". "Task" is kept free for the to-do list. Everything on a work order (lines, time, purchases) stands in **one table**, first what is in no task, then each task as a foldable row with its items indented. Never give each task its own box. Work that really has to be kept apart is several work orders on one project. Time, lines, purchases and receipts can name a task; quotes and invoices can have tasks as well (`Documents.shownTasks`, `Billing.tasks`, `byTask`). A task's rate goes before the work order's. Deleting a task keeps what was on it.
 - **Quote → work order → invoice**, and **purchase order → goods receipt → purchase invoice**, are all rows in `document`, and any of them can be converted to the next. What is left to invoice or receive is worked out from the lines, never stored.
 - **All money movement is a `txn`**: income, expense or a transfer between accounts. An invoice payment is an income `txn` that points at the invoice. Never record money anywhere else, or it gets counted twice.
+- **Customer credit is worked out, never stored:** what was paid on an invoice beyond its total (`Document.leftOver`). A `credit` row moves some of it to another invoice of the same customer; no money moves, so it is not a `txn`. A **credit note** is an invoice (or purchase invoice) with a total below zero. A refund is an expense `txn` on the invoice and counts as less income, not as spending.
 - **Balances and stock on hand are worked out, not stored.** When a phone drops old rows, the server sends their total (the "carry") so balances stay right.
 - **Receipts** from the server's inbox folder or the phone become suggestions. Nothing reaches the books until a person approves it, and the picture stays linked.
 
 - **A receipt can be money in or out** (a check from a customer, or a bill). `Receipts.kt` decides from what is on it and in the books, for the app and the server alike; when it isn't clear, a person has to say. Never guess it anywhere else.
 - **Vehicles can belong to a customer** (`Asset.partyId`; empty means ours). Vehicle, PO number and meter are set on a document, and on a line only where it differs from the document.
 - **People** are customers and suppliers in one list. The two boxes start off and get ticked by the first sale or purchase (`People.role`).
+- **A document's page** (web and desktop) has its lines on the left and the amounts and details in a bar on the right when there is room, otherwise the details and amounts on top. A button switches by hand, remembered for wide and narrow windows apart.
 - **Lists and pickers show a work order by its title and customer**, with the number last (`Document.label`).
 
 - **Sales tax** is a rate plus what it applies to (materials, labor, purchases charged on, mileage), because states differ. The rate comes from the customer, otherwise the company. `Documents.taxed` decides for each line, and a person can overrule it.
@@ -231,6 +235,10 @@ Everything above is the general direction. This part says what BookWatch is. **W
   - The unit of an inventory item or a document line ("ea", "sheet", "ft") is typed by a person and stays as typed.
 - **Closed years** (`ClosedYears.kt`) can't be changed until someone in charge unlocks them. What belongs to a later year still works: paying an old invoice, invoicing old hours, ticking off a bank line. A new table with money, time or stock in it needs a line there.
 - **History** comes from the server's `_log`, which records every change to a company's records. Anything that writes to the server's tables must go through `Books.write`, or the change is missing from it.
+
+## Planned, not built yet
+
+- **To-do list**, like an issue tracker: items with people assigned and an importance, linked to a project, work order, customer, vehicle and so on; a kanban board to manage how far each is; and notes for every step of finishing one.
 
 ## Technical rules
 

@@ -216,7 +216,7 @@ private fun HomeTab(rights: Rights) {
                 // Short, so the statistics below stay in reach.
                 (if (all) list else list.take(FEW)).forEachIndexed { i, r ->
                     if (i > 0) HorizontalDivider()
-                    ListRow(r.title, co.with(r.companyId, r.detail), if (r.overdue) "Late" else "", edge = if (r.overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary, endColor = MaterialTheme.colorScheme.error, modifier = Modifier.clickable { openRow(nav, r) })
+                    ListRow(r.title, co.with(r.companyId, r.detail), if (r.overdue) "Late" else "", edge = if (r.overdue) MaterialTheme.colorScheme.error else null, endColor = MaterialTheme.colorScheme.error, modifier = Modifier.clickable { openRow(nav, r) })
                 }
                 if (list.size > FEW) TextButton({ all = !all }) { Text(if (all) "Show fewer" else "Show all ${list.size}") }
             }

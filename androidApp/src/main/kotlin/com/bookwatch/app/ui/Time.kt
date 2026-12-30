@@ -134,7 +134,7 @@ fun TimeTab(rights: Rights) {
             FilterBy("Customer") { e -> e.w.work.clientId?.let { PickerOption(it, e.party ?: "?") } },
             FilterBy("Project") { e -> e.w.work.projectId?.let { PickerOption(it, e.project ?: "?") } },
             FilterBy("Work order") { e -> e.orderId?.let { PickerOption(it, e.order ?: "?") } },
-            FilterBy("Task") { e -> e.task?.let { PickerOption(it, it) } },
+            FilterBy("Group") { e -> e.task?.let { PickerOption(it, it) } },
             FilterBy("Who") { e -> e.w.memberId?.let { PickerOption(it, e.who ?: "Me") } },
             FilterBy("Status", false) { e -> PickerOption(e.w.billingStatus.name, e.w.billingStatus.label) },
         ),
@@ -347,6 +347,6 @@ fun EditTime(id: String?, company: String, on: String? = null) {
         }
         if (e.mirrorCompany.isNotBlank()) Note("A copy of time worked for ${e.mirrorCompany}.")
         if (id != null) FilesSection("time_entry", id, company, e.projectId)
-        Section("") { Note("Rate: ${e.rateCents?.let { LocalCompanies.current.cash(company, it) + " an hour" } ?: "taken from the task, work order, customer or company"}") }
+        Section("") { Note("Rate: ${e.rateCents?.let { LocalCompanies.current.cash(company, it) + " an hour" } ?: "taken from the group, work order, customer or company"}") }
     }
 }

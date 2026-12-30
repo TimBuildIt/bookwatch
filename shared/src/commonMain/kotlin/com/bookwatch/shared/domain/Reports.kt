@@ -3,6 +3,7 @@ package com.bookwatch.shared.domain
 import com.bookwatch.shared.money.roundDiv
 import com.bookwatch.shared.access.Area
 import com.bookwatch.shared.schema.Company
+import com.bookwatch.shared.schema.Credit
 import com.bookwatch.shared.schema.DocType
 import com.bookwatch.shared.schema.Document
 import com.bookwatch.shared.schema.Project
@@ -56,6 +57,8 @@ class Reports(private val store: Store, private val time: TimeBook) {
         val splits = store.of(Tables.txnSplit, companies).groupBy { it.txnId }
         val billLines = store.of(Tables.line, companies, "document_id IN (SELECT id FROM document WHERE type = 'bill')").groupBy { it.documentId }
         val accrual = companies.filter { Accounting.of(store.get(Tables.company, it)) == Accounting.Accrual }.toSet()
+        val credits = store.of(Tables.credit, companies)
+        val taxes = taxParts(docs, store.of(Tables.txn, companies, "document_id IS NOT NULL"), credits)
         val out = ArrayList<Flow>()
         // Accrual: invoices and purchase invoices count themselves…
         docs.values.filter { it.companyId in accrual && counts(it) && it.date.orEmpty() >= from && it.date.orEmpty() < toExclusive }.forEach { d ->
@@ -69,23 +72,57 @@ class Reports(private val store: Store, private val time: TimeBook) {
             val doc = docs[t.documentId]
             // …so what was paid on them doesn't count again.
             if (t.companyId in accrual && doc != null && counts(doc)) return@forEach
-            val income = t.type == TxnType.INCOME
+            // Money given back on an invoice is less income, not spending; the other way around on a purchase invoice.
+            val income = if (doc?.type == DocType.INVOICE) true else if (doc?.type == DocType.BILL) false else t.type == TxnType.INCOME
+            val sign = if (doc != null && (doc.type == DocType.INVOICE || doc.type == DocType.BILL) && doc.signed(t) != t.amountCents) -1 else 1
             fun add(cents: Long, category: String?, project: String?, asset: String?, fallback: String = "No category") {
-                if (cents != 0L) out += Flow(t.date, income, cents, category, names[category] ?: fallback, t.partyId, project ?: t.projectId ?: doc?.projectId, asset ?: t.assetId, t.companyId)
+                if (cents != 0L) out += Flow(t.date, income, sign * cents, category, names[category] ?: fallback, t.partyId, project ?: t.projectId ?: doc?.projectId, asset ?: t.assetId, t.companyId)
             }
             val parts = splits[t.id].orEmpty()
             when {
                 doc?.type == DocType.INVOICE -> {
-                    val part = taxShare(t, doc)
-                    tax += if (income) part else -part
-                    add(t.amountCents - part, t.categoryId, null, null, "Invoices")
+                    val part = taxes[t.id] ?: 0
+                    tax += part
+                    add(t.amountCents - sign * part, t.categoryId, null, null, "Invoices")
                 }
                 parts.isNotEmpty() -> parts.forEach { add(it.amountCents, it.categoryId ?: t.categoryId, it.projectId, it.assetId) }
                 doc?.type == DocType.BILL && t.categoryId == null -> spread(t.amountCents, billLines[doc.id].orEmpty().map { Triple(it.categoryId, it.projectId, it.amountCents) }) { c, p, cents -> add(cents, c, p, null, "Purchase invoices") }
                 else -> add(t.amountCents, t.categoryId, null, null)
             }
         }
+        // A credit moves what was received from one invoice to another. That is no new income, but only now is part of it sales tax.
+        credits.filter { it.date >= from && it.date < toExclusive }.forEach { c ->
+            listOf(c.fromDocumentId, c.toDocumentId).forEach { id ->
+                val doc = docs[id]
+                if (doc != null && doc.type == DocType.INVOICE && !(c.companyId in accrual && counts(doc))) {
+                    val part = taxes[c.id + id] ?: 0
+                    tax += part
+                    val cents = doc.signed(c) - part
+                    if (cents != 0L) out += Flow(c.date, true, cents, null, "Invoices", doc.partyId, doc.projectId, null, c.companyId)
+                }
+            }
+        }
         return out to tax
+    }
+
+    /**
+     * How much of each payment, refund and used credit is sales tax. An invoice's payments are taken in order and never
+     * hold more tax than the invoice itself: what is paid too much has none until it is used for something.
+     */
+    private fun taxParts(docs: Map<String, Document>, txns: List<Txn>, credits: List<Credit>): Map<String, Long> {
+        class Step(val key: String, val at: String, val made: Long, val cents: Long)
+        val steps = HashMap<String, ArrayList<Step>>()
+        fun step(d: Document?, key: String, at: String, made: Long, cents: Long) { if (d?.type == DocType.INVOICE) steps.getOrPut(d.id) { ArrayList() } += Step(key, at, made, cents) }
+        txns.forEach { t -> docs[t.documentId]?.let { step(it, t.id, t.date, t.createdAt, it.signed(t)) } }
+        credits.forEach { c -> listOf(c.fromDocumentId, c.toDocumentId).forEach { id -> docs[id]?.let { step(it, c.id + id, c.date, c.createdAt, it.signed(c)) } } }
+        val out = HashMap<String, Long>()
+        steps.forEach { (id, list) ->
+            val d = docs.getValue(id)
+            fun taxIn(paid: Long) = if (d.totalCents == 0L) 0 else roundDiv(paid.coerceIn(minOf(d.totalCents, 0), maxOf(d.totalCents, 0)) * d.taxCents, d.totalCents)
+            var paid = 0L
+            list.sortedWith(compareBy({ it.at }, { it.made })).forEach { s -> out[s.key] = taxIn(paid + s.cents) - taxIn(paid); paid += s.cents }
+        }
+        return out
     }
 
     /** Whether a document is income or spending of its own under accrual accounting. */
@@ -99,8 +136,6 @@ class Reports(private val store: Store, private val time: TimeBook) {
         else Accounting.entries.joinToString(" ") { a -> "${a.label} accounting for ${by[a].orEmpty().map { store.get(Tables.company, it)?.name.orEmpty() }.sorted().joinToString(", ")}." }
         return text + (if (blind) " You can't see all invoices here, so payments are counted for those instead." else "") + " Sales tax isn't income."
     }
-
-    private fun taxShare(t: Txn, invoice: Document): Long = if (invoice.totalCents == 0L) 0 else roundDiv(t.amountCents * invoice.taxCents, invoice.totalCents)
 
     /** Shares a payment over the lines it paid for, to the cent. */
     private fun spread(amount: Long, lines: List<Triple<String?, String?, Long>>, add: (String?, String?, Long) -> Unit) {
@@ -125,9 +160,9 @@ class Reports(private val store: Store, private val time: TimeBook) {
     /** Unpaid invoices (or purchase invoices) and what is still open on each. */
     fun open(companies: List<String>, type: String): List<Pair<Document, Long>> {
         val paid = store.of(Tables.txn, companies, "document_id IS NOT NULL").groupBy { it.documentId }
-        val normal = if (type == DocType.BILL) TxnType.EXPENSE else TxnType.INCOME
+        val credits = store.of(Tables.credit, companies)
         return store.of(Tables.document, companies, "type = ? AND status IN ('sent', 'partial', 'open')", listOf(type), "due_on")
-            .map { d -> d to d.totalCents - paid[d.id].orEmpty().sumOf { if (it.type == normal) it.amountCents else -it.amountCents } }
+            .map { d -> d to d.stillOpen(paid[d.id].orEmpty().sumOf { d.signed(it) } + credits.sumOf { d.signed(it) }) }.filter { it.second > 0 }
     }
 
     /**

@@ -12,6 +12,7 @@ import com.bookwatch.shared.sync.API
 import com.bookwatch.shared.sync.ApiError
 import com.bookwatch.shared.sync.ApiJson
 import com.bookwatch.shared.sync.Health
+import com.bookwatch.shared.sync.History
 import com.bookwatch.shared.sync.Invite
 import com.bookwatch.shared.sync.InviteRequest
 import com.bookwatch.shared.sync.ServerException
@@ -111,7 +112,7 @@ class Service(private val p: Program, private val show: () -> Unit = {}) {
             "servers" to JsonArray(p.store.connections().map { c -> obj("id" to c.id, "url" to c.url, "username" to c.username, "unsent" to links.filter { it.connectionId == c.id }.sumOf { p.store.unsent(it) }) }),
             "companies" to JsonObject(links.associate { it.companyId to JsonPrimitive(it.connectionId) }),
             "refused" to JsonArray(links.flatMap { l -> p.store.refused(l.companyId).map { (e, why) ->
-                obj("table" to e.table.name, "id" to e.id, "company" to l.companyId, "why" to why, "title" to (listOf("name", "title", "number", "memo", "note").firstNotNullOfOrNull { (e.values[it] as? String)?.ifBlank { null } } ?: e.table.name.replace('_', ' ')))
+                obj("table" to e.table.name, "id" to e.id, "company" to l.companyId, "why" to why, "title" to (listOf("name", "title", "number", "memo", "note").firstNotNullOfOrNull { (e.values[it] as? String)?.ifBlank { null } } ?: History.kind(e.table.name)))
             } }),
             "folder" to p.folder.absolutePath, "backups" to p.backups.absolutePath,
         )

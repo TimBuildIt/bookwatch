@@ -237,7 +237,7 @@ fun ReceiptPage(id: String) {
         PAPERS[r.kind] ?: "Receipt", form, saveLabel = "Approve", ready = core.books.problem(r) == null,
         onSave = if (approve) ({ store(); core.act({ _: Txn -> nav.back(); core.say("Added to the books.") }) { core.books.approve(r) } }) else null,
         onDelete = { core.act({ nav.back() }) { deleteReceipt(core, r) } }, deleteText = "It and its picture are removed.",
-        actions = { TextButton({ store(); core.act({ nav.back() }) { core.store.save(r) } }) { Text("Later") } },
+        auto = { store(); core.store.save(r) }, savable = true,
     ) {
         Row(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(8.dp)) { pics.orEmpty().forEach { a -> Thumb(a) { nav.open { Viewer(a, false) } } }; Note("Tap the picture to see it large. Check what was read, then approve it.") }
         if (r.direction.isEmpty()) Note("This check doesn't say clearly whether you got it or wrote it. Pick one:", error = true)
@@ -294,7 +294,7 @@ fun ReceiptPage(id: String) {
 private fun BoughtPage(l: Bought, r: Receipt, k: Choices, onRemove: (() -> Unit)?, onDone: (Bought) -> Unit) {
     val nav = LocalNav.current; val form = rememberForm(); val income = r.direction == TxnType.INCOME
     form.changes
-    FormPage(if (onRemove == null) "New line" else "Line", form, saveLabel = "Done", ready = l.description.isNotBlank(), onSave = { onDone(l); nav.back() }, onDelete = onRemove?.let { { it(); nav.back() } }, deleteText = "The line is taken off this list.") {
+    FormPage(if (onRemove == null) "New line" else "Line", form, keep = true, ready = l.description.isNotBlank(), onSave = { onDone(l); nav.back() }, onDelete = onRemove?.let { { it(); nav.back() } }, deleteText = "The line is taken off this list.") {
         form.Text("Description", l::description, lines = 2)
         Side { form.Text("Part number", l::partNumber, Modifier.weight(1f), caps = KeyboardCapitalization.Characters); form.Number("Quantity", 3, l::qty, Modifier.weight(1f)) }
         form.Money("Amount in total", l::amountCents, minus = true)
@@ -326,13 +326,13 @@ private fun AccountList(rights: Rights) {
 
 /** The page for a row that is only its own fields: loads it (or makes a new one), saves it, and deletes it unless it's in use. */
 @Composable
-fun <E : Entity> RowPage(t: TableDef<E>, id: String?, company: String, title: String, fill: (E) -> Unit = {}, ready: (E) -> Boolean, save: (Core, E) -> Unit = { c, e -> c.store.save(e) }, deletable: Boolean = true, onDeleted: () -> Unit = {}, content: @Composable ColumnScope.(Form, E, Choices) -> Unit) {
+fun <E : Entity> RowPage(t: TableDef<E>, id: String?, company: String, title: String, fill: (E) -> Unit = {}, ready: (E) -> Boolean, save: (Core, E) -> Unit = { c, e -> c.store.save(e) }, deletable: Boolean = true, auto: Boolean = true, onDeleted: () -> Unit = {}, content: @Composable ColumnScope.(Form, E, Choices) -> Unit) {
     val core = LocalCore.current; val nav = LocalNav.current; val form = rememberForm()
     val e = once(id) { c -> if (id == null) t.new(company) { fill(this) } else c.store.get(t, id) }; val k = rememberChoices(company)
     if (e == null || k == null) return Loading()
     form.changes
     FormPage(
-        if (id == null) "New ${title.lowercase()}" else title, form, ready = ready(e), onSave = { core.act({ nav.back() }) { save(core, e) } },
+        if (id == null) "New ${title.lowercase()}" else title, form, ready = ready(e), onSave = if (auto) null else ({ core.act({ nav.back() }) { save(core, e) } }), auto = if (auto) ({ save(core, e) }) else null,
         onDelete = if (id == null || !deletable) null else ({ core.act({ nav.back(); onDeleted() }) { core.deleting.delete(e) } }),
         deleteText = "It's removed on every device.",
     ) { content(form, e, k) }
@@ -356,7 +356,7 @@ private fun CategoryList(rights: Rights) {
         rows, "categories", "categories", { it.id }, { listOf(it.name, it.taxLine) }, listOf(SortBy("Name", false, { it.name }) { it.name.lowercase() }, SortBy("Line on the tax return", false, { it.taxLine }) { it.taxLine.lowercase().ifBlank { "~" } }), company = { it.companyId }, filters = listOf(FilterBy("Kind", false) { if (it.income) PickerOption("i", "Income") else PickerOption("s", "Spending") }, FilterBy("Archived", false) { if (it.archived) PickerOption("a", "Archived") else PickerOption("n", "In use") }),
         onDelete = if (rights.edit(Area.Money)) ({ l -> core.deleteAll(l) }) else null,
         onAdd = if (rights.edit(Area.Money)) ({ nav.forCompany(Area.Money) { c -> nav.open { CategoryPage(null, c) } } }) else null, onOpen = { if (rights.edit(Area.Money)) nav.open { CategoryPage(it.id, it.companyId) } },
-    ) { c -> ListRow(c.name + if (c.archived) " (archived)" else "", co.with(c.companyId, if (c.income) "Income" else "Spending"), "", c.taxLine, if (c.income) moneyIn else MaterialTheme.colorScheme.tertiary) }
+    ) { c -> ListRow(c.name + if (c.archived) " (archived)" else "", co.with(c.companyId, if (c.income) "Income" else "Spending"), "", c.taxLine, if (c.income) moneyIn else null) }
 }
 
 @Composable

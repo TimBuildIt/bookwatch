@@ -36,7 +36,7 @@ object History {
     /** Which table the id in a column belongs to. */
     val REFERENCES = mapOf(
         "party_id" to "party", "project_id" to "project", "item_id" to "item", "account_id" to "money_account", "to_account_id" to "money_account", "money_account_id" to "money_account",
-        "category_id" to "category", "tax_rate_id" to "tax_rate", "rate_id" to "rate", "work_order_id" to "document", "document_id" to "document", "invoice_id" to "document", "source_id" to "document",
+        "category_id" to "category", "tax_rate_id" to "tax_rate", "rate_id" to "rate", "work_order_id" to "document", "document_id" to "document", "invoice_id" to "document", "source_id" to "document", "from_document_id" to "document", "to_document_id" to "document",
         "member_id" to "member", "assigned_to" to "member", "asset_id" to "asset", "plan_id" to "service_plan", "task_id" to "task", "txn_id" to "txn", "source_txn_id" to "txn", "logo_id" to "attachment",
     )
 
@@ -44,15 +44,15 @@ object History {
     val INTERNAL = setOf("position", "import_key", "sha256", "file_hash", "invoice_line_id", "source_line_id", "mirror_of", "mirror_company", "user_id", "entry_id", "owner_id", "owner_table", "mime", "size", "raw_text", "created_at", "updated_at")
 
     private val KINDS = mapOf(
-        "company" to "Company", "party" to "Customer or supplier", "rate" to "Hourly rate", "tax_rate" to "Sales tax", "project" to "Project", "task" to "Task", "line" to "Line", "time_entry" to "Time", "time_pause" to "Break",
-        "money_account" to "Account", "category" to "Category", "txn" to "Money", "txn_split" to "Split", "item" to "Item", "item_vendor" to "Supplier's price", "stock_move" to "Stock change", "asset" to "Vehicle or asset",
+        "company" to "Company", "party" to "Customer or supplier", "rate" to "Hourly rate", "tax_rate" to "Sales tax", "project" to "Project", "task" to "Group", "line" to "Line", "time_entry" to "Time", "time_pause" to "Break",
+        "money_account" to "Account", "category" to "Category", "txn" to "Money", "credit" to "Credit used", "txn_split" to "Split", "item" to "Item", "item_vendor" to "Supplier's price", "stock_move" to "Stock change", "asset" to "Vehicle or asset",
         "asset_event" to "Vehicle log", "service_plan" to "Service plan", "attachment" to "File", "receipt" to "Receipt", "member" to "Person",
     )
     private val LABELS = mapOf(
-        "party_id" to "Customer or supplier", "start_at" to "Start", "end_at" to "End", "qty" to "Quantity", "amount_cents" to "Amount", "memo" to "Memo", "pay_cents" to "Pay an hour", "hourly_cents" to "Per hour",
+        "party_id" to "Customer or supplier", "task_id" to "Group", "start_at" to "Start", "end_at" to "End", "qty" to "Quantity", "amount_cents" to "Amount", "memo" to "Memo", "pay_cents" to "Pay an hour", "hourly_cents" to "Per hour",
         "access" to "Permissions", "active" to "Has access", "tax_materials" to "Taxes materials", "tax_labor" to "Taxes labor", "tax_purchases" to "Taxes purchases charged on", "tax_mileage" to "Taxes mileage",
         "asset_id" to "Vehicle or asset", "po_number" to "PO number", "their_number" to "Their number", "meter" to "Meter", "meter_unit" to "Meter in", "direction" to "In or out",
-        "txn_id" to "Money", "source_txn_id" to "Purchase", "source_id" to "Made from", "taxable" to "Taxed", "locked_cents" to "Invoiced amount", "due_on" to "Due", "tenths" to "Distance", "mileage_tenths" to "Distance", "mileage_unit" to "Distance in", "mileage_price" to "Price per mile or kilometer",
+        "from_document_id" to "Credit from", "to_document_id" to "Used on", "txn_id" to "Money", "source_txn_id" to "Purchase", "source_id" to "Made from", "taxable" to "Taxed", "locked_cents" to "Invoiced amount", "due_on" to "Due", "tenths" to "Distance", "mileage_tenths" to "Distance", "mileage_unit" to "Distance in", "mileage_price" to "Price per mile or kilometer",
     )
 
     /** What a record is called, from the record itself. */
@@ -65,6 +65,7 @@ object History {
             "time_entry" -> name(s("member_id")).orEmpty()
             "txn" -> listOfNotNull(name(s("party_id")), s("memo")).filter { it.isNotBlank() }.joinToString(", ").ifEmpty { s("type").replaceFirstChar(Char::uppercase) }
             "receipt" -> s("vendor_name")
+            "credit" -> listOfNotNull(name(s("from_document_id")), name(s("to_document_id"))).joinToString(" → ")
             "item_vendor" -> listOfNotNull(name(s("item_id")), name(s("party_id"))).joinToString(", ")
             "stock_move" -> name(s("item_id")).orEmpty()
             "asset_event" -> listOfNotNull(name(s("asset_id")), s("description").ifBlank { s("kind") }).joinToString(": ")
@@ -72,6 +73,10 @@ object History {
             else -> s("name")
         }
     }
+
+    /** What a table and a column are called for a person. */
+    fun kind(table: String) = KINDS[table] ?: table.replace('_', ' ').replaceFirstChar(Char::uppercase)
+    fun label(c: String) = LABELS[c] ?: c.removeSuffix("_cents").removeSuffix("_id").removeSuffix("_on").replace('_', ' ').replaceFirstChar(Char::uppercase)
 
     fun tell(answer: HistoryResponse, currency: String, zone: TimeZone): List<Happening> = answer.entries.mapNotNull { e ->
         val t = Tables.byName(e.table) ?: return@mapNotNull null
@@ -102,7 +107,6 @@ object History {
                 else -> "$n"
             }
         }
-        fun label(c: String) = LABELS[c] ?: c.removeSuffix("_cents").removeSuffix("_id").removeSuffix("_on").replace('_', ' ').replaceFirstChar(Char::uppercase)
         val lines = e.changes.entries.filter { it.key !in INTERNAL && it.key != "deleted_at" && t.column(it.key) != null }.mapNotNull { (c, v) ->
             val pair = v as? JsonArray ?: return@mapNotNull null
             if (e.table == "receipt" && c == "lines") return@mapNotNull "What was bought was changed".takeIf { pair.size > 1 }

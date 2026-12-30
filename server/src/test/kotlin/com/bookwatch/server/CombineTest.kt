@@ -125,6 +125,33 @@ class CombineTest : Bench() {
         }
     }
 
+    /** Credit from years ago can still pay a new invoice, on any device. */
+    @Test
+    fun oldCreditStaysOnThePhoneUntilItIsUsed() {
+        val shop = Shop(); val a = shop.owner
+        val who = Tables.party.new(shop.company) { name = "Acme" }.also { a.store.save(it) }
+        fun invoice(on: String, cents: Long, paid: Long = 0) = a.documents.new(shop.company, DocType.INVOICE) { partyId = who.id; date = on; status = "sent" }.also {
+            a.documents.save(it, listOf(Tables.line.new(shop.company) { description = "Deck"; unitPrice = cents * 100; amountCents = cents }))
+            if (paid != 0L) a.documents.savePayment(it, a.documents.newPayment(it).apply { date = on; amountCents = paid })
+        }
+        val old = invoice("${year - 5}-06-01", 10_000, paid = 13_000); invoice("${year - 5}-07-01", 5_000, paid = 5_000)
+        val now = invoice("$year-01-01", 2_000)
+        a.store.saveKeepRules(shop.company, KeepRules(years = 0)); a.sync(shop.company)
+        val b = shop.ownerPhone().also { it.store.saveKeepRules(shop.company, KeepRules(years = 0)); it.sync(shop.company) }
+        listOf(a, b).forEach { p ->
+            assertEquals(setOf(old.id, now.id), p.store.list(Tables.document).map { it.id }.toSet())
+            assertEquals(3_000, p.documents.creditFor(p.store.get(Tables.document, now.id)!!))
+        }
+        b.documents.useCredit(b.store.get(Tables.document, now.id)!!, 2_000); b.sync(shop.company); a.sync(shop.company)
+        assertEquals("paid", a.store.get(Tables.document, now.id)!!.status)
+        assertEquals(listOf(2_000L), a.store.list(Tables.credit).map { it.amountCents })
+        assertEquals(1_000, a.documents.creditLeft(listOf(shop.company)).sumOf { it.second })
+        assertEquals(18_000, a.books.balances(shop.company).values.sum())
+        // Someone without money doesn't get to see it.
+        val (worker, _) = shop.hire("Tim", com.bookwatch.shared.access.Role.TimeOnly.access)
+        assertEquals(0, worker.store.list(Tables.credit).size)
+    }
+
     @Test
     fun oldRowsLeaveThePhoneButTheTotalsStay() {
         val shop = Shop()

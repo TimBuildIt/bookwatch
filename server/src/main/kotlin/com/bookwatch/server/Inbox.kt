@@ -8,7 +8,8 @@ import com.bookwatch.shared.schema.Document
 import com.bookwatch.shared.schema.Entity
 import com.bookwatch.shared.schema.TableDef
 import com.bookwatch.shared.schema.Tables
-import com.bookwatch.shared.schema.TxnType
+import com.bookwatch.shared.domain.signed
+import com.bookwatch.shared.domain.stillOpen
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.time.LocalDate
@@ -113,9 +114,9 @@ class Inbox(private val db: Db, private val files: Files, private val reader: Re
             override val vendors by lazy { all(Tables.itemVendor) }
             override fun lastTxn(partyId: String, type: String) = all(Tables.txn, "party_id = ? AND type = ? ORDER BY date DESC LIMIT 1", partyId, type).firstOrNull()
             override fun open(type: String): List<Pair<Document, Long>> {
-                val normal = if (type == DocType.BILL) TxnType.EXPENSE else TxnType.INCOME
+                val credits = all(Tables.credit)
                 val paid = all(Tables.txn, "document_id IS NOT NULL").groupBy { it.documentId }
-                return all(Tables.document, "type = ? AND status IN ('sent', 'partial', 'open')", type).map { d -> d to d.totalCents - paid[d.id].orEmpty().sumOf { if (it.type == normal) it.amountCents else -it.amountCents } }
+                return all(Tables.document, "type = ? AND status IN ('sent', 'partial', 'open')", type).map { d -> d to d.stillOpen(paid[d.id].orEmpty().sumOf { d.signed(it) } + credits.sumOf { d.signed(it) }) }.filter { it.second > 0 }
             }
         }
         val r = Tables.receipt.new(company) { Receipts(facts, LocalDate.now().toString()).fill(this, text.replace("\u0000", "")) }

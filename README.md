@@ -10,8 +10,8 @@ This is still young. Keep backups, and try it out before you rely on it.
 
 | Area | |
 |---|---|
-| **Time** | Punch in on a work order and one of its tasks, breaks, week/month/year calendar, overtime, a notification while the timer runs |
-| **Jobs** | Quote → work order → invoice, each made from the one before. Work orders can be split into tasks, such as Electrical and Mechanical, each with its own time, materials and total. Invoices collect the time, materials and expenses of a work order on one page. Payments, PDF, printing |
+| **Time** | Punch in on a work order and one of its groups, breaks, week/month/year calendar, overtime, a notification while the timer runs |
+| **Jobs** | Quote → work order → invoice, each made from the one before. Work orders can be sorted into groups, such as Electrical and Mechanical, each with its own time, materials and total. Invoices collect the time, materials and expenses of a work order on one page. Payments, PDF, printing |
 | **Money** | Income, expenses, split expenses, transfers, any number of bank accounts and cards, categories |
 | **Receipts** | Take a picture, share one to the app, or drop pictures and PDFs in a folder on the server or phone. BookWatch reads who it's from, the date, total, tax and the items with their part numbers, and links them to your inventory; you approve it. Checks work too, coming in or going out, and pay the invoice they are for. The picture stays with the entry |
 | **People** | Customers and suppliers in one list, with their vehicles, projects and work orders. Share them as contact files |

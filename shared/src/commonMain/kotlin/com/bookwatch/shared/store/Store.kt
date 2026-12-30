@@ -121,15 +121,21 @@ class Store(private val driver: SqlDriver, private val turns: Turns = Turns.None
     fun number(sql: String, vararg args: Any?): Long = rows(sql, args.toList(), listOf(ColType.Number)).firstOrNull()?.get(0) as? Long ?: 0
 
     /** Everything in [block] is saved together or not at all. */
+    private val written = LinkedHashMap<Entity, HashMap<String, Any?>>()
+
     fun <R> tx(block: () -> R): R {
         if (driver.currentTransaction() != null) return block()
         var names: Set<String> = emptySet()
+        var saved: Map<Entity, HashMap<String, Any?>> = emptyMap()
         val result = turns.take {
             transacter.transactionWithResult {
                 touched = HashSet()
-                try { block().also { names = touched!!.toSet() } } finally { touched = null }
+                written.clear()
+                try { block().also { names = touched!!.toSet(); saved = written.toMap() } } finally { touched = null; written.clear() }
             }
         }
+        // Only what really got stored counts as known, so an open form can save the same row again and again.
+        saved.forEach { (e, values) -> e.loaded = values }
         if (names.isNotEmpty()) changed.tryEmit(names)
         return result
     }
@@ -172,21 +178,25 @@ class Store(private val driver: SqlDriver, private val turns: Turns = Turns.None
             if (old == null) {
                 guard(e, null)
                 e.values["created_at"] = at
+                val now = HashMap(e.values)
                 insert(e, version = 0, dirty = "*", mutation = newId())
+                written[e] = now
             } else {
                 e.values["created_at"] = old.createdAt
                 val columns = t.columns.map { it.name } + "deleted_at"
                 e.loaded?.let { was -> columns.filter { e.values[it] == was[it] }.forEach { e.values[it] = old.values[it]; was[it] = old.values[it] } }
-                val diff = columns.filter { e.values[it] != old.values[it] }
+                val now = columns.associateWith { e.values[it] }
+                val diff = columns.filter { now[it] != old.values[it] }
                 if (diff.isNotEmpty()) {
                     guard(e, old)
                     val before = rows("SELECT _dirty FROM \"${t.name}\" WHERE id = ?", listOf(e.id), listOf(ColType.Text)).first()[0] as String
                     val dirty = if (before == "*") "*" else (before.split(',').filter { it.isNotEmpty() } + diff).distinct().joinToString(",")
                     exec(
                         "UPDATE \"${t.name}\" SET " + diff.joinToString { "\"$it\" = ?" } + ", updated_at = ?, _dirty = ?, _mutation = ?, _error = '' WHERE id = ?",
-                        diff.map { e.values[it] } + listOf(at, dirty, newId(), e.id),
+                        diff.map { now[it] } + listOf(at, dirty, newId(), e.id),
                     )
                 }
+                written[e] = HashMap(old.values).also { it.putAll(now); it["updated_at"] = at }
             }
             touch(t.name)
             if (old == null || old.values["party_id"] != e.values["party_id"] || old.deletedAt != e.deletedAt) knowParty(e)

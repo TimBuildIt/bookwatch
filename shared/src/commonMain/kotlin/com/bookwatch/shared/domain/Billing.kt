@@ -72,6 +72,13 @@ class Billing(private val store: Store, private val documents: Documents, privat
         }
     }
 
+    /** How long each entry of a work order was worked and what it comes to; no amount without a rate. */
+    fun worth(order: Document, periods: Periods): Map<String, Pair<Duration, Long?>> {
+        val time = store.of(Tables.timeEntry, listOf(order.companyId), "work_order_id = ?", listOf(order.id))
+        val sheet = sheet(order.companyId, time, periods) ?: return emptyMap()
+        return time.associate { it.id to (sheet.entryWorked(it.id) to sheet.entryAmount(it.id)) }
+    }
+
     /** The timesheet around these entries. */
     private fun sheet(company: String, entries: List<TimeEntry>, periods: Periods): Timesheet? {
         if (entries.isEmpty()) return null

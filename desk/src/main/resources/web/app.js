@@ -99,7 +99,7 @@ export function money(c, cur = (company(S.company).currency || '$')) {
   const s = String(Math.abs(c)).padStart(3, '0');
   return (c < 0 ? '-' : '') + cur + s.slice(0, -2).replace(/\B(?=(\d{3})+$)/g, ',') + '.' + s.slice(-2);
 }
-const half = (v, by) => (v >= 0 ? Math.floor((v + by / 2) / by) : -Math.floor((-v + by / 2) / by));
+const half = (v, by) => (by < 0 ? half(-v, -by) : v >= 0 ? Math.floor((v + by / 2) / by) : -Math.floor((-v + by / 2) / by));
 /** The same rounding as the server's, only to show amounts while typing; the server works them out again. */
 export function amount(l) { const b = half(l.qty * l.unit_price, 100000); return b + half(b * (l.markup_percent || 0), 100000); }
 export const hours = (s) => `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;

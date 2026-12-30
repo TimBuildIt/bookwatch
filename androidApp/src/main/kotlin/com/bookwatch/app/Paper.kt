@@ -148,11 +148,11 @@ class Paper(private val company: Company, private val doc: Document, private val
                 if (t.discount != 0L) add("Discount" to money(-t.discount))
                 if (doc.taxPercent != 0L) add("Tax ${formatPercent(doc.taxPercent)}" to money(t.tax))
                 add("Total" to money(t.total))
-                if (paid != 0L) { add("Paid" to money(-paid)); add("Balance due" to money(t.total - paid)) }
+                if (paid != 0L) { add((if (paid < 0) "Paid back or used" else "Paid") to money(-paid)); add(if (t.total < paid) "Credit" to money(paid - t.total) else "Balance due" to money(t.total - paid)) }
             }
             room(rows.size * 16f + 10); y += 8
             rows.forEach { (a, b) ->
-                val p = if (a == "Total" || a == "Balance due") TextPaint(bold).apply { textSize = 11f } else text
+                val p = if (a == "Total" || a == "Balance due" || a == "Credit") TextPaint(bold).apply { textSize = 11f } else text
                 block(a, W - M - 220, 120f, p); block(b, W - M - 100, 100f, p, true); y += 16
             }
         }

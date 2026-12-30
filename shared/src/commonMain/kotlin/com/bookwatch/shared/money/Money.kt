@@ -39,7 +39,7 @@ fun formatQty(qty: Long): String = formatDecimal(qty, 3)
 fun formatPercent(p: Long): String = formatDecimal(p, 3) + "%"
 
 /** Division that rounds halves away from zero, the way people round money. */
-fun roundDiv(value: Long, by: Long): Long = if (value >= 0) (value + by / 2) / by else -((-value + by / 2) / by)
+fun roundDiv(value: Long, by: Long): Long = if (by < 0) roundDiv(-value, -by) else if (value >= 0) (value + by / 2) / by else -((-value + by / 2) / by)
 
 /** Quantity (thousandths) × unit price (ten-thousandths) in cents, plus a markup. */
 fun lineAmount(qty: Long, unitPrice: Long, markupPercent: Long = 0): Long {

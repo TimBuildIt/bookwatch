@@ -55,6 +55,17 @@ import com.bookwatch.shared.schema.Tables
 import com.bookwatch.shared.store.Store
 import com.bookwatch.shared.store.link
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.bookwatch.shared.domain.BookException
 
 val LocalCore = staticCompositionLocalOf<Core> { error("no core") }
 val LocalNav = staticCompositionLocalOf<Nav> { error("no nav") }
@@ -147,36 +158,73 @@ class Form {
     val wrong = mutableStateMapOf<String, Boolean>()
     val readable get() = wrong.none { it.value }
     fun touched() { changes++ }
+
+    /** For a page that saves by itself: how many of the changes are stored, how to store them, and whether that can be done now. */
+    private var stored by mutableIntStateOf(0)
+    internal var saving: (() -> Unit)? = null
+    internal var savable = true
+    private val turn = Mutex()
+    val dirty get() = changes > stored
+
+    /** Stores what isn't stored yet. Anything that needs it in the books, like printing, calls this first. */
+    suspend fun flush() = turn.withLock {
+        val run = saving
+        if (!dirty || run == null) return
+        if (!savable || !readable) throw BookException("What you changed can't be saved yet. Check what is typed.")
+        val now = changes
+        withContext(Dispatchers.IO) { run() }
+        stored = now
+    }
 }
 
 @Composable
 fun rememberForm() = remember { Form() }
 
-/** A form that fills the screen. Save is greyed out while [form] can't be read or [ready] is false; leaving with changes asks first. */
+/**
+ * A form that fills the screen. With [auto] it saves by itself: a moment after a change, when it is left and when the app goes
+ * to the background; [savable] says whether it can. [onSave] is then only for a button that does more than saving. With [keep]
+ * leaving does what the button would, and there is no button. Otherwise it has a Save button, greyed out while [form] can't be
+ * read or [ready] is false, and leaving with changes asks first.
+ */
 @Composable
 fun FormPage(
     title: String, form: Form, onSave: (() -> Unit)?, ready: Boolean = true, saveLabel: String = "Save", onDelete: (() -> Unit)? = null, deleteText: String = "This can't be undone here.",
-    actions: @Composable RowScope.() -> Unit = {}, onDiscard: () -> Unit = {}, content: @Composable ColumnScope.() -> Unit,
+    actions: @Composable RowScope.() -> Unit = {}, onDiscard: () -> Unit = {}, auto: (() -> Unit)? = null, savable: Boolean = ready, keep: Boolean = false, content: @Composable ColumnScope.() -> Unit,
 ) {
     val nav = LocalNav.current
     var leaving by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
-    val leave = { if (form.changes > 0 && onSave != null) leaving = true else { onDiscard(); nav.back() } }
+    val core = LocalCore.current; val scope = rememberCoroutineScope()
+    form.saving = auto; form.savable = savable
+    val good = ready && form.readable
+    val leave: () -> Unit = {
+        if (auto != null) scope.launch { try { form.flush(); nav.back() } catch (e: CancellationException) { throw e } catch (e: Exception) { core.say(Core.friendly(e)); leaving = true } }
+        else if (keep && form.changes > 0 && good) onSave!!()
+        else if (form.changes > 0 && onSave != null) leaving = true else { onDiscard(); nav.back() }
+    }
+    if (auto != null) {
+        LaunchedEffect(form.changes) {
+            if (!form.dirty) return@LaunchedEffect
+            delay(900)
+            if (form.savable && form.readable) core.act<Unit> { form.flush() }
+        }
+        LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (form.dirty && form.savable && form.readable) core.act<Unit> { form.flush() } }
+    }
     BackHandler { leave() }
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, navigationIcon = { IconButton(leave) { Icon(Icons.Filled.Close, "Close") } }, colors = BarColors(),
+                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, navigationIcon = { IconButton(leave) { if (auto != null || keep) Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") else Icon(Icons.Filled.Close, "Close") } }, colors = BarColors(),
                 actions = {
                     actions()
                     if (onDelete != null) IconButton({ deleting = true }) { Icon(Icons.Filled.Delete, "Delete", tint = MaterialTheme.colorScheme.error) }
-                    if (onSave != null) Button(onSave, enabled = ready && form.readable, shape = MaterialTheme.shapes.small, modifier = Modifier.padding(horizontal = 8.dp)) { Text(saveLabel) }
+                    if (onSave != null && !keep) Button(onSave, enabled = good, shape = MaterialTheme.shapes.small, modifier = Modifier.padding(horizontal = 8.dp)) { Text(saveLabel) }
                 },
             )
         },
     ) { pad -> Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), content = content) }
     if (leaving) AlertDialog(
-        onDismissRequest = { leaving = false }, title = { Text("Leave without saving?") }, text = { Text("What you changed here will be lost.") },
+        onDismissRequest = { leaving = false }, title = { Text(if (auto != null || keep) "This can't be saved yet" else "Leave without saving?") }, text = { Text(if (auto != null || keep) "Something is missing or can't be read. If you leave now, what you changed last is lost." else "What you changed here will be lost.") },
         confirmButton = { DialogButtonRow({ leaving = false; onDiscard(); nav.back() }, "Leave") { TextButton({ leaving = false }) { Text("Stay") } } },
     )
     if (deleting && onDelete != null) ConfirmDeleteDialog("Delete?", deleteText, { deleting = false; onDelete() }, { deleting = false })
