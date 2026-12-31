@@ -96,7 +96,12 @@ abstract class Desk(protected val store: Store) {
     /** Whether this company's server can't be reached at the moment. */
     protected abstract fun away(company: String): Boolean
 
-    suspend fun act(action: String, q: JsonObject, zoneId: String?): JsonElement = busy.withLock {
+    /** The sign-in the page is working for right now, so the history can say which browser made a change. */
+    protected var by = ""
+        private set
+
+    suspend fun act(action: String, q: JsonObject, zoneId: String?, session: String = ""): JsonElement = busy.withLock {
+        by = session
         zone = runCatching { TimeZone.of(zoneId!!) }.getOrDefault(TimeZone.currentSystemDefault())
         refresh(force = action == "refresh")
         val (result, changed) = try {
@@ -266,11 +271,11 @@ abstract class Desk(protected val store: Store) {
         }
         "history" -> {
             val c = need(Tables.company, q.str("company"))
-            val got = try { sync.history(c.id, q.long("before") ?: 0) } catch (e: ServerException) { throw Refused(e.status, e.message!!) } catch (e: java.io.IOException) { throw Refused(502, "The server can't be reached right now.") }
+            val got = try { sync.history(c.id, q.long("before") ?: 0, q.str("session").orEmpty()) } catch (e: ServerException) { throw Refused(e.status, e.message!!) } catch (e: java.io.IOException) { throw Refused(502, "The server can't be reached right now.") }
             obj(
-                "next" to (got?.next ?: 0L),
+                "next" to (got?.next ?: 0L), "device" to q.str("session")?.let { got?.sessions?.get(it)?.device },
                 "entries" to got?.let { History.tell(it, c.currency, zone) }.orEmpty().map { h ->
-                    mapOf("id" to h.version, "at" to h.at, "who" to h.who, "web" to h.web, "kind" to h.kind, "title" to h.title, "action" to h.action, "lines" to h.lines)
+                    mapOf("id" to h.version, "at" to h.at, "who" to h.who, "web" to h.web, "kind" to h.kind, "title" to h.title, "action" to h.action, "lines" to h.lines, "session" to h.session, "device" to h.device, "since" to h.since)
                 },
             ) to false
         }
@@ -280,6 +285,13 @@ abstract class Desk(protected val store: Store) {
             val loose = billing.unbilledTime(c, "work_order_id IS NULL", emptyList())
             obj("orders" to orders.map { mapOf("document" to it, "value" to billing.unbilledValue(it, periods)) }, "time" to out(loose)) to false
         }
+        // A work order as the customer sees it, with prices.
+        "printed" -> {
+            val d = need(Tables.document, q.str("id"))
+            if (store.link(d.companyId)?.accessRules()?.view(Area.Sales) != true) throw Refused(403, "You can't see the prices.")
+            out(billing.printed(d, periods)) to false
+        }
+        "unitNames" -> any(Units.offered(store, q.str("company")!!)) to false
         "draftInvoice" -> {
             val c = q.str("company")!!
             val orders = q.texts("orders").map { need(Tables.document, it) }

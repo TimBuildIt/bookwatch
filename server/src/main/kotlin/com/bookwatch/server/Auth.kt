@@ -4,6 +4,7 @@ import com.bookwatch.shared.access.Access
 import com.bookwatch.shared.schema.newId
 import com.bookwatch.shared.sync.CompanyAccess
 import com.bookwatch.shared.sync.Session
+import com.bookwatch.shared.sync.SignIn
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.sql.Connection
@@ -14,10 +15,14 @@ import javax.crypto.spec.PBEKeySpec
 
 typealias Refused = com.bookwatch.desk.Refused
 
-class User(val id: String, val username: String, val name: String, val admin: Boolean, val device: String)
+/** [session] is this sign-in; the web page's own copy of the books has none. */
+class User(val id: String, val username: String, val name: String, val admin: Boolean, val device: String, val session: String? = null)
+
+/** Where someone signs in from. */
+class Origin(val agent: String = "", val address: String = "")
 
 /** Someone's place in one company: who they are there and what they may do. */
-class Seat(val companyId: String, val memberId: String, val access: Access, val device: String)
+class Seat(val companyId: String, val memberId: String, val access: Access, val device: String, val session: String? = null)
 
 class Auth(private val db: Db, setupCode: String?) {
     private val random = SecureRandom()
@@ -27,18 +32,18 @@ class Auth(private val db: Db, setupCode: String?) {
 
     fun setupNeeded(): Boolean = db.tx { c -> c.query("SELECT 1 FROM _user LIMIT 1") { true }.isEmpty() }
 
-    fun setup(code: String, username: String, password: String, name: String, device: String): Session {
+    fun setup(code: String, username: String, password: String, name: String, device: String, from: Origin = Origin()): Session {
         limit("setup")
         if (!same(code.trim(), setupCode)) { failed("setup"); throw Refused(403, "That setup code isn't right. It's in the server's log.") }
         return db.tx { c ->
             c.query("SELECT pg_advisory_xact_lock(7264002)") { }
             if (c.query("SELECT 1 FROM _user LIMIT 1") { true }.isNotEmpty()) throw Refused(409, "This server is already set up. Sign in instead.")
             val id = createUser(c, username, password, name, admin = true)
-            session(c, id, device, "")
+            session(c, id, device, "", from)
         }
     }
 
-    fun login(username: String, password: String, device: String, deviceName: String): Session {
+    fun login(username: String, password: String, device: String, deviceName: String, from: Origin = Origin()): Session {
         val u = username.trim().lowercase()
         limit(u)
         val row = db.tx { c -> c.query("SELECT id, password FROM _user WHERE username = ?", u) { it.getString(1) to it.getString(2) }.firstOrNull() }
@@ -46,25 +51,25 @@ class Auth(private val db: Db, setupCode: String?) {
         val ok = verify(password, row?.second ?: DUMMY)
         if (row == null || !ok) { failed(u); throw Refused(401, "Wrong name or password.") }
         failures.remove(u)
-        return db.tx { c -> session(c, row.first, device, deviceName) }
+        return db.tx { c -> session(c, row.first, device, deviceName, from) }
     }
 
     /** Uses an invite, making a login first or using the one this person already has on this server. */
-    fun join(code: String, username: String, password: String, name: String, device: String, deviceName: String): Session {
+    fun join(code: String, username: String, password: String, name: String, device: String, deviceName: String, from: Origin = Origin()): Session {
         limit("invite")
         val u = username.trim().lowercase()
         val invited = db.tx { c -> c.query("SELECT 1 FROM _invite WHERE hash = ? AND used_by IS NULL AND expires_at > ?", sha(clean(code)), now()) { true }.isNotEmpty() }
         if (!invited) { failed("invite"); throw Refused(404, "That invite code isn't valid any more. Ask for a new one.") }
         val exists = db.tx { c -> c.query("SELECT 1 FROM _user WHERE username = ?", u) { true }.isNotEmpty() }
         if (exists) {
-            val s = login(username, password, device, deviceName)
+            val s = login(username, password, device, deviceName, from)
             accept(s.userId, code)
             return db.tx { c -> describe(c, s.userId).copy(token = s.token) }
         }
         return db.tx { c ->
             val id = createUser(c, username, password, name, admin = false)
             take(c, id, code)
-            session(c, id, device, deviceName)
+            session(c, id, device, deviceName, from)
         }
     }
 
@@ -99,7 +104,7 @@ class Auth(private val db: Db, setupCode: String?) {
             checkPassword(new)
             c.run("UPDATE _user SET password = ? WHERE id = ?", hash(new), user.id)
             // Everyone else holding a login for this person is signed out.
-            c.run("DELETE FROM _token WHERE user_id = ? AND device != ?", user.id, user.device)
+            end(c, c.query("SELECT session FROM _token WHERE user_id = ? AND session IS NOT NULL AND session IS DISTINCT FROM ?", user.id, user.session) { it.getString(1) }, "Password changed")
         }
     }
 
@@ -113,10 +118,15 @@ class Auth(private val db: Db, setupCode: String?) {
 
     private fun checkPassword(p: String) { if (p.length !in 8..200) throw Refused(400, "Use a password of at least 8 characters.") }
 
-    private fun session(c: Connection, userId: String, device: String, deviceName: String): Session {
+    /** Without [from] it is the server's own sign-in for the web page, which nobody has to know about. */
+    private fun session(c: Connection, userId: String, device: String, deviceName: String, from: Origin?): Session {
         val token = ByteArray(32).also(random::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
-        c.run("DELETE FROM _token WHERE user_id = ? AND device = ?", userId, device)
-        c.run("INSERT INTO _token (hash, user_id, device, device_name, created_at, used_at) VALUES (?, ?, ?, ?, ?, ?)", sha(token), userId, device.take(100), deviceName.take(100), now(), now())
+        end(c, c.query("SELECT session FROM _token WHERE user_id = ? AND device = ? AND session IS NOT NULL", userId, device.take(100)) { it.getString(1) }, "Signed in again")
+        c.run("DELETE FROM _token WHERE user_id = ? AND device = ?", userId, device.take(100))
+        val id = from?.let { newId() }
+        val name = (from?.takeIf { isWeb(device) }?.let { browser(it.agent) } ?: deviceName).trim().ifEmpty { if (isWeb(device)) "Web browser" else "App" }.take(100)
+        if (id != null) c.run("INSERT INTO _session (id, user_id, device, device_name, address, created_at, used_at) VALUES (?, ?, ?, ?, ?, ?, ?)", id, userId, device.take(100), name, from.address.take(60), now(), now())
+        c.run("INSERT INTO _token (hash, user_id, device, device_name, created_at, used_at, session) VALUES (?, ?, ?, ?, ?, ?, ?)", sha(token), userId, device.take(100), name, now(), now(), id)
         return describe(c, userId).copy(token = token)
     }
 
@@ -131,27 +141,62 @@ class Auth(private val db: Db, setupCode: String?) {
         return c.query("SELECT username, name, admin FROM _user WHERE id = ?", userId) { Session("", userId, it.getString(1), it.getString(2), it.getBoolean(3), companies + elsewhere) }.first()
     }
 
-    fun user(token: String?): User {
+    fun user(token: String?, from: Origin = Origin()): User {
         if (token.isNullOrBlank()) throw Refused(401, "Sign in first.")
         return db.tx { c ->
             val h = sha(token)
-            val (user, used) = c.query("SELECT u.id, u.username, u.name, u.admin, t.device, t.used_at FROM _token t JOIN _user u ON u.id = t.user_id WHERE t.hash = ? AND t.used_at > ?", h, now() - 365L * DAY) {
-                User(it.getString(1), it.getString(2), it.getString(3), it.getBoolean(4), it.getString(5)) to it.getLong(6)
+            val (user, used) = c.query("SELECT u.id, u.username, u.name, u.admin, t.device, t.used_at, t.session FROM _token t JOIN _user u ON u.id = t.user_id WHERE t.hash = ? AND t.used_at > ?", h, now() - UNUSED) {
+                User(it.getString(1), it.getString(2), it.getString(3), it.getBoolean(4), it.getString(5), it.getString(7)) to it.getLong(6)
             }.firstOrNull() ?: throw Refused(401, "Your sign-in has ended. Sign in again.")
-            if (now() - used > DAY) c.run("UPDATE _token SET used_at = ? WHERE hash = ?", now(), h)
+            if (now() - used > 5 * 60_000) {
+                c.run("UPDATE _token SET used_at = ? WHERE hash = ?", now(), h)
+                c.run("UPDATE _session SET used_at = ?, address = COALESCE(NULLIF(?, ''), address) WHERE id = ?", now(), from.address.take(60), user.session)
+            }
             user
         }
     }
 
     /** A sign-in for the web pages' own copy of this person's data. */
-    fun deskToken(userId: String): String = db.tx { c -> session(c, userId, "desk-$userId", "Web").token }
+    fun deskToken(userId: String): String = db.tx { c -> session(c, userId, "desk-$userId", "Web", null).token }
 
-    fun logout(token: String) { db.tx { c -> c.run("DELETE FROM _token WHERE hash = ?", sha(token)) } }
+    fun logout(token: String) = db.tx { c ->
+        end(c, c.query("SELECT session FROM _token WHERE hash = ? AND session IS NOT NULL", sha(token)) { it.getString(1) }, "Signed out")
+        c.run("DELETE FROM _token WHERE hash = ?", sha(token))
+    }
+
+    // ---- Who is signed in
+
+    /** The owner of the server sees everyone's sign-ins, others their own. The ones that work come first. */
+    fun signIns(user: User): List<SignIn> = db.tx { c ->
+        c.query(
+            "SELECT s.id, s.user_id, u.name, u.username, s.device_name, s.device, s.address, s.created_at, s.used_at, s.ended_at, s.ended FROM _session s JOIN _user u ON u.id = s.user_id " +
+                "WHERE (? = 1 OR s.user_id = ?) ORDER BY s.ended_at IS NOT NULL, s.used_at DESC LIMIT 2000", if (user.admin) 1L else 0L, user.id,
+        ) {
+            val used = it.getLong(9); val at = it.getLong(10); val gone = at == 0L && now() - used >= UNUSED
+            SignIn(
+                it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5), isWeb(it.getString(6)), it.getString(7), it.getLong(8), used,
+                if (gone) used + UNUSED else at, if (gone) "Not used for a year" else it.getString(11), it.getString(1) == user.session,
+            )
+        }
+    }
+
+    /** Ends sign-ins: those devices have to sign in again before they can do anything here. */
+    fun endSignIns(user: User, ids: List<String>) = db.tx { c ->
+        val mine = ids.distinct().filter { id -> c.query("SELECT user_id FROM _session WHERE id = ?", id) { it.getString(1) }.firstOrNull()?.let { user.admin || it == user.id } == true }
+        if (mine.size != ids.distinct().size) throw Refused(404, "There is no such sign-in.")
+        end(c, mine, "Ended by ${user.name}")
+    }
+
+    private fun end(c: Connection, sessions: List<String>, how: String) = sessions.forEach {
+        c.run("UPDATE _session SET ended_at = ?, ended = ? WHERE id = ? AND ended_at IS NULL", now(), how, it)
+        c.run("DELETE FROM _token WHERE session = ?", it)
+    }
+
 
     /** The one way into a company's data: an active member row for this user in that company. */
     fun seat(c: Connection, user: User, company: String): Seat = c.query(
         "SELECT id, access FROM member WHERE company_id = ? AND user_id = ? AND active = 1 AND deleted_at IS NULL", company, user.id,
-    ) { Seat(company, it.getString(1), Access.decode(it.getString(2), it.getString(1)), user.device) }.firstOrNull() ?: throw Refused(403, "You don't have access to this company.")
+    ) { Seat(company, it.getString(1), Access.decode(it.getString(2), it.getString(1)), user.device, user.session) }.firstOrNull() ?: throw Refused(403, "You don't have access to this company.")
 
     // ---- Slowing down guessing
 
@@ -188,6 +233,17 @@ class Auth(private val db: Db, setupCode: String?) {
 
     companion object {
         const val DAY = 86_400_000L
+        private const val UNUSED = 365L * DAY
+        fun isWeb(device: String) = device.startsWith("web")
+
+        /** "Firefox on Windows", from what a browser says about itself. */
+        fun browser(agent: String): String? {
+            fun first(vararg names: Pair<String, String>) = names.firstOrNull { it.first in agent }?.second
+            // Most of them also claim to be the ones further down.
+            val name = first("Edg" to "Edge", "OPR/" to "Opera", "SamsungBrowser" to "Samsung Internet", "Firefox/" to "Firefox", "FxiOS" to "Firefox", "Chrome/" to "Chrome", "CriOS" to "Chrome", "Safari/" to "Safari") ?: return null
+            val on = first("iPhone" to "iPhone", "iPad" to "iPad", "Android" to "Android", "Windows" to "Windows", "CrOS" to "Chromebook", "Mac OS X" to "Mac", "Linux" to "Linux")
+            return if (on == null) name else "$name on $on"
+        }
         private const val ROUNDS = 210_000
         private val DUMMY = "$ROUNDS:${ByteArray(16).b64()}:${ByteArray(32).b64()}"
         private fun ByteArray.b64() = Base64.getEncoder().encodeToString(this)

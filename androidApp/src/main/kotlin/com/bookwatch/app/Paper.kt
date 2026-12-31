@@ -42,7 +42,7 @@ import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
 
 /** Draws a quote, work order, invoice or purchase order on US Letter pages. */
-class Paper(private val company: Company, private val doc: Document, private val lines: List<Line>, private val assets: Map<String, Asset>, private val party: Party?, private val paid: Long, private val logo: Bitmap?, private val tasks: List<Task> = emptyList()) {
+class Paper(private val company: Company, private val doc: Document, private val lines: List<Line>, private val assets: Map<String, Asset>, private val party: Party?, private val paid: Long, private val logo: Bitmap?, private val tasks: List<Task> = emptyList(), private val prices: Boolean = true) {
     private val pdf = PdfDocument()
     private var page: PdfDocument.Page? = null
     private var number = 0
@@ -74,7 +74,7 @@ class Paper(private val company: Company, private val doc: Document, private val
 
     fun bytes(): ByteArray {
         val kind = DocKind.of(doc.type)
-        val priced = doc.type != DocType.WORK_ORDER || lines.any { it.unitPrice != 0L }
+        val priced = prices
         fun money(v: Long) = formatMoney(v, company.currency)
         fun day(iso: String?) = iso?.let { Fmt.date(LocalDate.parse(it)) }.orEmpty()
         newPage()
@@ -108,7 +108,7 @@ class Paper(private val company: Company, private val doc: Document, private val
         val wide = (if (priced) W - M - 230 else W - M - 80) - x0
         fun heads() {
             if (dated) block("Date", M, 64f, dim)
-            block("Description", x0, wide, dim)
+            block("Item", x0, wide, dim)
             block("Quantity", if (priced) W - M - 225 else W - M - 75, 70f, dim, true)
             if (priced) { block("Price", W - M - 150, 70f, dim, true); block("Amount", W - M - 75, 75f, dim, true) }
             y += 14; c.drawLine(M, y, W - M, y, rule); y += 5
@@ -126,7 +126,7 @@ class Paper(private val company: Company, private val doc: Document, private val
             y += 14; c.drawLine(M, y, W - M, y, rule); y += 4
         }
         inside.forEach { l ->
-            val words = listOf(l.description, l.about(assets[l.assetId]?.about(serial = false))).filter { it.isNotEmpty() }.joinToString("\n")
+            val words = listOf(l.description, l.note, l.about(assets[l.assetId]?.about(serial = false))).filter { it.isNotEmpty() }.joinToString("\n")
             val h = StaticLayout.Builder.obtain(words, 0, words.length, text, wide.toInt()).build().height
             val before = number
             room(h + 8f)

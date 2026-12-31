@@ -105,14 +105,21 @@ class Sync(
     private val device: String,
     private val token: (connectionId: String) -> String?,
     private val files: FileVault,
+    /** Which browser the web page's copy is working for. */
+    private val session: () -> String = { "" },
 ) {
     fun api(c: Connection): Api = Api(http, c.url, token(c.id) ?: throw ServerException(401, "Sign in to ${c.url} again."))
 
     /** What was changed in a company and by whom, from its server. Null for a company that only lives on this device. */
-    suspend fun history(company: String, before: Long): HistoryResponse? {
+    suspend fun history(company: String, before: Long, session: String = ""): HistoryResponse? {
         val c = store.connections().firstOrNull { it.id == store.link(company)?.connectionId } ?: return null
-        return api(c).post("/companies/$company/history", HistoryRequest.serializer(), HistoryRequest(before), HistoryResponse.serializer())
+        return api(c).post("/companies/$company/history", HistoryRequest.serializer(), HistoryRequest(before, session = session), HistoryResponse.serializer())
     }
+
+    /** Who is signed in on a server and who was: everyone for its owner, otherwise only this person's own. */
+    suspend fun signIns(c: Connection): List<SignIn> = known { api(c).get("/sessions", SignIns.serializer()).list }
+    suspend fun endSignIns(c: Connection, ids: List<String>): List<SignIn> = known { api(c).post("/sessions/end", EndSignIns.serializer(), EndSignIns(ids), SignIns.serializer()).list }
+    private inline fun <T> known(ask: () -> T): T = try { ask() } catch (e: ServerException) { throw if (e.status == 404) ServerException(404, "This server is too old for this. Update it first.") else e }
 
     /** [heavy] allows sending and fetching pictures (false on mobile data when set to Wi-Fi only). */
     suspend fun run(company: String, heavy: Boolean) {
@@ -144,7 +151,7 @@ class Sync(
                 PushRow(d.table.name, d.row.id, d.mutation, d.version, d.row.updatedAt, toJson(d.table, values - "updated_at"))
             }
             val since = store.link(company)?.cursor ?: 0
-            val answer = api.post("/companies/$company/push", PushRequest.serializer(), PushRequest(device, rows, since, store.meta("mark:$company").orEmpty().takeIf { since > 0 }.orEmpty()), PushResponse.serializer())
+            val answer = api.post("/companies/$company/push", PushRequest.serializer(), PushRequest(device, rows, since, store.meta("mark:$company").orEmpty().takeIf { since > 0 }.orEmpty(), session()), PushResponse.serializer())
             if (answer.restored) return false
             val results = answer.results
             store.tx {

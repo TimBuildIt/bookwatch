@@ -17,6 +17,16 @@
 - Refunds count as less income instead of as spending
 - The green bars and colored edges that didn't mean anything are gone
 - Save is greyed out on the web page while something that is needed is still empty
+- On the web page, the lines of a document look like a sheet: lower rows, thin lines between the columns and no boxes. Enter adds a line below the one you are in
+- Start typing in a line's Item field and matching items from the inventory are offered, with their price, unit and part number. Pick one with the arrow keys and Enter, or keep what you typed
+- The Unit of a line offers the usual ones and those you used before, while anything else can still be typed
+- A work order can be printed or sent as a PDF with prices, time and totals, or without prices for the job
+- Every line can have a note, which is also printed under the item
+- On the web page, the bar for selected rows floats at the bottom, so selecting something no longer moves the list
+- On the web page, the arrow that turns the order around is part of the Sort box
+- Sign-ins: the settings show every phone, computer and browser that is or was signed in, with when it was last used and from which address. A sign-in can be ended there. The owner of the server sees everyone's, others their own
+- The history shows which sign-in made a change, and can be filtered by sign-in and by app or web page. Changes from before this version don't have it
+- Changing the password on the web page no longer keeps later changes there from reaching the server until it restarts
 - Bringing in Timewatch turns its projects into work orders and its tasks into groups
 
 Update the server first, then the app on every phone. An older server doesn't know groups and customer credit and refuses them, and an older app doesn't show them.

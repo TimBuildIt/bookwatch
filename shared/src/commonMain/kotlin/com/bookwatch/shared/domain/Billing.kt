@@ -79,6 +79,33 @@ class Billing(private val store: Store, private val documents: Documents, privat
         return time.associate { it.id to (sheet.entryWorked(it.id) to sheet.entryAmount(it.id)) }
     }
 
+    /**
+     * What a work order prints with prices: its lines, its time and the purchases charged on, whether they are on an
+     * invoice already or not. What isn't charged to the customer stays off. Nothing of it is saved.
+     */
+    fun printed(order: Document, periods: Periods): List<Line> {
+        val company = order.companyId
+        val tax = store.get(Tables.taxRate, order.taxRateId)
+        val tasks = documents.tasks(order.id).associateBy { it.id }
+        val entries = store.of(Tables.timeEntry, listOf(company), "work_order_id = ? AND billable = 1 AND end_at IS NOT NULL", listOf(order.id), "start_at")
+        val several = entries.map { it.memberId }.distinct().size > 1
+        val time = entries.groupBy { tasks[it.taskId] }.flatMap { (task, list) -> labor(company, list, LaborLines.PerDay, several, task, periods).map { it.first } }.sortedBy { it.date.orEmpty() }
+        val markup = store.get(Tables.company, company)?.defaultMarkupPercent ?: 0
+        val bought = store.of(Tables.txn, listOf(company), "type = '${TxnType.EXPENSE}' AND billable = 1 AND work_order_id = ?", listOf(order.id), "date").map { t ->
+            val billed = store.list(Tables.line, "source_txn_id = ?", listOf(t.id)).firstOrNull()
+            Tables.line.new(company) {
+                kind = LineKind.EXPENSE; taskId = t.taskId; date = t.date
+                description = billed?.description ?: t.memo.ifBlank { store.get(Tables.party, t.partyId)?.name ?: "Purchase" }
+                qty = billed?.qty ?: 1000
+                unitPrice = billed?.unitPrice ?: centsToPrice(t.amountCents)
+                markupPercent = billed?.markupPercent ?: markup
+                recalculate()
+            }
+        }
+        (time + bought).forEach { it.taxable = documents.taxed(tax, it) }
+        return documents.lines(order.id) + time + bought
+    }
+
     /** The timesheet around these entries. */
     private fun sheet(company: String, entries: List<TimeEntry>, periods: Periods): Timesheet? {
         if (entries.isEmpty()) return null

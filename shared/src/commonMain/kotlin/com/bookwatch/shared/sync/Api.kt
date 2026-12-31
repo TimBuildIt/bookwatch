@@ -27,15 +27,23 @@ val ApiJson = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 @Serializable data class InviteRequest(val name: String, val access: String, val payCents: Long = 0)
 @Serializable data class Invite(val code: String, val name: String, val access: String, val expiresAt: Long)
 @Serializable data class PasswordChange(val current: String, val new: String)
+/** One sign-in on a server: a phone, a computer or a browser. [ended] is 0 while it works, [how] says why it doesn't any more. */
+@Serializable data class SignIn(
+    val id: String, val userId: String, val person: String, val username: String, val device: String, val web: Boolean = false, val address: String = "",
+    val since: Long, val used: Long, val ended: Long = 0, val how: String = "", val current: Boolean = false,
+)
+@Serializable data class SignIns(val list: List<SignIn>)
+@Serializable data class EndSignIns(val ids: List<String>)
 @Serializable data class ApiError(val error: String)
 
 /**
  * [PushRequest.mark] and [PullRequest.mark] name the change a device has got to ("since"). When the server knows another
  * change by that number, or none, it was restored from a backup; it then does nothing and answers "restored".
  */
+/** [PushRequest.session] is the browser a change was made in; only the web page's own copy on the server says it. */
 /** One changed row: only the columns that changed. [base] is the version the change was made on top of. */
 @Serializable data class PushRow(val table: String, val id: String, val mutation: String, val base: Long, val at: Long, val values: JsonObject)
-@Serializable data class PushRequest(val device: String, val rows: List<PushRow>, val since: Long = 0, val mark: String = "")
+@Serializable data class PushRequest(val device: String, val rows: List<PushRow>, val since: Long = 0, val mark: String = "", val session: String = "")
 @Serializable data class PushResult(val table: String, val id: String, val mutation: String, val version: Long = 0, val refused: String? = null)
 @Serializable data class PushResponse(val results: List<PushResult> = emptyList(), val restored: Boolean = false)
 

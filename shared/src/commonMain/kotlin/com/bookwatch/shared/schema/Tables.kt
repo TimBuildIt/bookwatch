@@ -190,6 +190,8 @@ class Line(t: TableDef<Line>) : Entity(t) {
     var meterUnit by text("mi")
     /** The part of the work order it belongs to; an invoice line keeps it, to show the same parts. A deleted one counts as none. */
     var taskId by optText()
+    /** More about it, also printed for the customer. */
+    var note by text()
 }
 
 /** Time worked. No end means the timer is running. */

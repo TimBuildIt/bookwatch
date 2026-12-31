@@ -22,6 +22,8 @@ import com.bookwatch.shared.sync.PushResponse
 import com.bookwatch.shared.sync.RowsRequest
 import com.bookwatch.shared.sync.RowsResponse
 import com.bookwatch.shared.sync.Session
+import com.bookwatch.shared.sync.SignIns
+import com.bookwatch.shared.sync.EndSignIns
 import com.bookwatch.shared.sync.SetupRequest
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -140,6 +142,13 @@ private suspend fun <T> ApplicationCall.read(s: KSerializer<T>, max: Long = MAX_
 private suspend fun <T> ApplicationCall.send(s: KSerializer<T>, value: T) = respondText(ApiJson.encodeToString(s, value), ContentType.Application.Json)
 private suspend fun ApplicationCall.ok() = respondText("{}", ContentType.Application.Json)
 private fun ApplicationCall.token() = request.header(HttpHeaders.Authorization)?.removePrefix("Bearer ")?.trim()
+
+/** Behind a reverse proxy every request comes from the proxy; the last address it added is the one that asked it. */
+private fun ApplicationCall.origin(): Origin {
+    val direct = request.local.remoteAddress
+    val told = request.header("X-Forwarded-For")?.split(',')?.last()?.trim()?.takeIf { a -> a.length <= 60 && a.isNotEmpty() && a.all { it.isLetterOrDigit() || it in ".:[]" } }
+    return Origin(request.header(HttpHeaders.UserAgent).orEmpty(), if (told != null && com.bookwatch.shared.sync.Accounts.isHome(direct)) told else direct)
+}
 private val ApplicationCall.company get() = parameters["company"]!!
 
 fun Application.api(s: Server) {
@@ -152,7 +161,7 @@ fun Application.api(s: Server) {
         }
     }
     suspend fun <R> io(block: () -> R): R = withContext(Dispatchers.IO) { block() }
-    suspend fun user(call: ApplicationCall) = io { s.auth.user(call.token()) }
+    suspend fun user(call: ApplicationCall) = io { s.auth.user(call.token(), call.origin()) }
 
     routing {
         get("/") {
@@ -169,13 +178,15 @@ fun Application.api(s: Server) {
 
         route(API) {
             get("/health") { call.send(Health.serializer(), Health(version = VERSION, setupNeeded = io { s.auth.setupNeeded() })) }
-            post("/setup") { val q = call.read(SetupRequest.serializer(), 10_000); call.send(Session.serializer(), io { s.auth.setup(q.code, q.username, q.password, q.name, "web") }) }
-            post("/login") { val q = call.read(LoginRequest.serializer(), 10_000); call.send(Session.serializer(), io { s.auth.login(q.username, q.password, q.device, q.deviceName) }) }
-            post("/join") { val q = call.read(JoinRequest.serializer(), 10_000); call.send(Session.serializer(), io { s.auth.join(q.code, q.username, q.password, q.name, q.device, q.deviceName) }) }
+            post("/setup") { val q = call.read(SetupRequest.serializer(), 10_000); call.send(Session.serializer(), io { s.auth.setup(q.code, q.username, q.password, q.name, "web", call.origin()) }) }
+            post("/login") { val q = call.read(LoginRequest.serializer(), 10_000); call.send(Session.serializer(), io { s.auth.login(q.username, q.password, q.device, q.deviceName, call.origin()) }) }
+            post("/join") { val q = call.read(JoinRequest.serializer(), 10_000); call.send(Session.serializer(), io { s.auth.join(q.code, q.username, q.password, q.name, q.device, q.deviceName, call.origin()) }) }
             post("/accept") { val u = user(call); val q = call.read(AcceptRequest.serializer(), 10_000); call.send(Session.serializer(), io { s.auth.accept(u.id, q.code) }) }
             get("/me") { val u = user(call); call.send(Session.serializer(), io { s.db.tx { c -> s.auth.describe(c, u.id) } }) }
             post("/password") { val u = user(call); val q = call.read(PasswordChange.serializer(), 10_000); io { s.auth.changePassword(u, q.current, q.new) }; call.ok() }
             post("/logout") { user(call); val t = call.token()!!; io { s.auth.logout(t) }; call.ok() }
+            get("/sessions") { val u = user(call); call.send(SignIns.serializer(), io { SignIns(s.auth.signIns(u)) }) }
+            post("/sessions/end") { val u = user(call); val q = call.read(EndSignIns.serializer(), 200_000); call.send(SignIns.serializer(), io { s.auth.endSignIns(u, q.ids); SignIns(s.auth.signIns(u)) }) }
             post("/companies") { val u = user(call); val q = call.read(NewCompany.serializer(), 10_000); io { s.books.create(u, q.id, q.memberId, q.name) }; call.send(Session.serializer(), io { s.db.tx { c -> s.auth.describe(c, u.id) } }) }
 
             post("/links") { val u = user(call); val q = call.read(LinkRequest.serializer(), 10_000); io { s.remotes.link(u, q) }; call.send(Session.serializer(), io { s.db.tx { c -> s.auth.describe(c, u.id) } }) }
@@ -187,7 +198,7 @@ fun Application.api(s: Server) {
             }
             post("/desk/{action}") {
                 val u = user(call); val q = call.read(kotlinx.serialization.json.JsonObject.serializer())
-                val answer = withContext(Dispatchers.IO) { s.desks.of(u).act(call.parameters["action"]!!, q, call.request.header("X-Zone")) }
+                val answer = withContext(Dispatchers.IO) { s.desks.of(u).act(call.parameters["action"]!!, q, call.request.header("X-Zone"), u.session.orEmpty()) }
                 call.respondText(answer.toString(), ContentType.Application.Json)
             }
 
@@ -250,7 +261,7 @@ fun Application.api(s: Server) {
                     val temp = io { File.createTempFile("inbox", null) }
                     try {
                         temp.outputStream().use { out -> call.copy(Inbox.MAX) { b, n -> out.write(b, 0, n) } }
-                        if (!io { s.inbox.add(company, temp, name, seat.memberId, "web") }) throw Refused(409, "This receipt was added before.")
+                        if (!io { s.inbox.add(company, temp, name, seat.memberId, "web", seat.session) }) throw Refused(409, "This receipt was added before.")
                     } finally { temp.delete() }
                     call.ok()
                 }

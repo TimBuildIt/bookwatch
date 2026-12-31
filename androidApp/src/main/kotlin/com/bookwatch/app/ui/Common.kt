@@ -122,6 +122,7 @@ class Choices(private val store: Store, val company: String, private val documen
     val members = store.of(Tables.member, listOf(company), "active = 1").map { PickerOption(it.id, it.name) }
     val own: Company? = store.get(Tables.company, company)
     val distance = Units.of(own).distance
+    val units = Units.offered(store, company)
     fun categoryOptions(income: Boolean) = categories.filter { it.income == income }.map { PickerOption(it.id, it.name) }
 
     private fun <E : Entity> named(t: TableDef<E>) = live(t).map { PickerOption(it.id, it.values["name"] as? String ?: "") }.sortedBy { it.label.lowercase() }

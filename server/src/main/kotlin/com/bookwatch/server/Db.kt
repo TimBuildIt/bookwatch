@@ -83,6 +83,9 @@ class Db(url: String, user: String, password: String) : AutoCloseable {
             "CREATE TABLE IF NOT EXISTS _setting (name TEXT PRIMARY KEY, value TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS _user (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, name TEXT NOT NULL, password TEXT NOT NULL, admin BOOLEAN NOT NULL DEFAULT FALSE, created_at BIGINT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS _token (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES _user(id) ON DELETE CASCADE, device TEXT NOT NULL, device_name TEXT NOT NULL, created_at BIGINT NOT NULL, used_at BIGINT NOT NULL)",
+            // Every sign-in, also after it ended; _token only has the ones that still work. The history points here, so rows stay.
+            "CREATE TABLE IF NOT EXISTS _session (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES _user(id) ON DELETE CASCADE, device TEXT NOT NULL, device_name TEXT NOT NULL, address TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL, used_at BIGINT NOT NULL, ended_at BIGINT, ended TEXT NOT NULL DEFAULT '')",
+            "CREATE INDEX IF NOT EXISTS _session_user ON _session(user_id, device)",
             // seq counts every change in one company; a row's version is the count when it last changed.
             "CREATE TABLE IF NOT EXISTS _books (company_id TEXT PRIMARY KEY, seq BIGINT NOT NULL DEFAULT 0, created_at BIGINT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS _index (company_id TEXT NOT NULL, tbl TEXT NOT NULL, id TEXT NOT NULL, version BIGINT NOT NULL, PRIMARY KEY (company_id, tbl, id))",
@@ -98,6 +101,15 @@ class Db(url: String, user: String, password: String) : AutoCloseable {
         )
 
         /** Changes that aren't just a new table or column. Append only; never edit one that has shipped. */
-        private val MIGRATIONS: List<List<String>> = emptyList()
+        private val MIGRATIONS: List<List<String>> = listOf(
+            // 0.7.0: sign-ins have a name of their own. The web page's own copy of the books ("desk-") isn't one.
+            listOf(
+                "ALTER TABLE _token ADD COLUMN IF NOT EXISTS session TEXT",
+                "ALTER TABLE _log ADD COLUMN IF NOT EXISTS session TEXT",
+                "CREATE INDEX IF NOT EXISTS _log_session ON _log(company_id, session, version)",
+                "UPDATE _token SET session = md5(hash) WHERE device NOT LIKE 'desk-%'",
+                "INSERT INTO _session (id, user_id, device, device_name, created_at, used_at) SELECT session, user_id, device, device_name, created_at, used_at FROM _token WHERE session IS NOT NULL",
+            ),
+        )
     }
 }

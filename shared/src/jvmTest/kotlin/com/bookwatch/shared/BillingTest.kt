@@ -16,6 +16,32 @@ class BillingTest {
     private val w = World()
 
     @Test
+    fun aWorkOrderPrintsEverythingItCharges(): Unit = with(w) {
+        store.save(store.get(Tables.company, company)!!.apply { rateId = rate(7500).id; defaultMarkupPercent = 10_000 })
+        val order = order("Shed")
+        documents.save(order, listOf(line("Lumber", 10_000, 125_000) { note = "Pressure treated" }))
+        worked(order.id, 14, 8, 10)
+        fun bought(text: String, charged: Boolean) = books.save(Tables.txn.new(company) { date = "2026-12-14"; amountCents = 4000; accountId = bank; workOrderId = order.id; billable = charged; memo = text }, emptyList())
+        bought("Dump fee", true); bought("Our lunch", false)
+        val before = billing.printed(order, periods).map { it.description to it.amountCents }
+        assertEquals(listOf("Lumber" to 12500L, "Labor" to 15000L, "Dump fee" to 4400L), before)
+        // It still says the same once it is on an invoice, with the markup it was charged with.
+        val draft = billing.draft(company, null, listOf(order), null, LaborLines.PerDay, 20_000, periods)
+        assertEquals("Pressure treated", draft.lines.single { it.description == "Lumber" }.note)
+        billing.commit(draft, draft.document, draft.lines, closeOrders = true)
+        assertEquals(before.dropLast(1) + ("Dump fee" to 4800L), billing.printed(order, periods).map { it.description to it.amountCents })
+    }
+
+    @Test
+    fun unitsOnOfferFollowTheCompanyAndWhatWasUsed(): Unit = with(w) {
+        documents.save(order("Shed"), listOf(line("Wire", 1000, 1) { unit = "roll" }, line("Nails", 1000, 1) { unit = "EA" }))
+        val offered = com.bookwatch.shared.domain.Units.offered(store, company)
+        assertEquals("ea", offered.first()); assertTrue("ft" in offered && "roll" in offered && "EA" !in offered)
+        books.setUnits(company, com.bookwatch.shared.domain.Units.Metric)
+        assertTrue(com.bookwatch.shared.domain.Units.offered(store, company).let { "m" in it && "roll" in it && "ft" !in it })
+    }
+
+    @Test
     fun quoteBecomesWorkOrderBecomesInvoiceBecomesMoney(): Unit = with(w) {
         store.save(store.get(Tables.company, company)!!.apply {
             taxRateId = Tables.taxRate.new(company) { name = "PA"; percent = 6000 }.also { store.save(it) }.id

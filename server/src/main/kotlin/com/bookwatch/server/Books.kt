@@ -27,6 +27,7 @@ import com.bookwatch.shared.sync.PushResult
 import com.bookwatch.shared.sync.PushRow
 import com.bookwatch.shared.sync.RowsRequest
 import com.bookwatch.shared.sync.RowsResponse
+import com.bookwatch.shared.sync.SignInName
 import com.bookwatch.shared.sync.fromJson
 import com.bookwatch.shared.sync.toJson
 import kotlinx.serialization.json.Json
@@ -77,8 +78,8 @@ class Books(private val db: Db) {
         }
         if (!user.admin) throw Refused(403, "Only the server's owner can add companies.")
         c.run("INSERT INTO _books (company_id, created_at) VALUES (?, ?)", id, Auth.now())
-        write(c, id, "company", id, mapOf("name" to name.take(200)), memberId, user.device)
-        write(c, id, "member", memberId, mapOf("name" to user.name, "user_id" to user.id, "access" to Role.Owner.access, "active" to 1L), memberId, user.device)
+        write(c, id, "company", id, mapOf("name" to name.take(200)), memberId, user.device, session = user.session)
+        write(c, id, "member", memberId, mapOf("name" to user.name, "user_id" to user.id, "access" to Role.Owner.access, "active" to 1L), memberId, user.device, session = user.session)
     }
 
     // ---- Receiving changes
@@ -86,7 +87,12 @@ class Books(private val db: Db) {
     /** Applies each change or says why not. All of them are saved together, one company at a time. */
     fun push(c: Connection, signedIn: Seat, request: PushRequest): PushResponse {
         // Through another server all of a person's devices share one sign-in; the request says which one it was.
-        val seat = Seat(signedIn.companyId, signedIn.memberId, signedIn.access, request.device.take(100).ifEmpty { signedIn.device })
+        // The web page's copy has no sign-in of its own and names the browser, which has to be this person's.
+        val session = signedIn.session ?: request.session.takeIf { it.isNotEmpty() }?.let { id ->
+            c.query("SELECT s.id FROM _session s JOIN member m ON m.user_id = s.user_id WHERE s.id = ? AND m.company_id = ? AND m.id = ?", id, signedIn.companyId, signedIn.memberId) { it.getString(1) }.firstOrNull()
+        }
+        val seat = Seat(signedIn.companyId, signedIn.memberId, signedIn.access, request.device.take(100).ifEmpty { signedIn.device }, session)
+
         lock(c, seat.companyId)
         if (restored(c, seat.companyId, request.since, request.mark)) return PushResponse(restored = true)
         val lookup = Lookup(c, seat.companyId)
@@ -126,7 +132,7 @@ class Books(private val db: Db) {
         } else if (row.base < old["version"] as Long) {
             settle(c, seat, t, row, old, values, at)
         }
-        val version = write(c, seat.companyId, t.name, row.id, values, seat.memberId, seat.device, at, old)
+        val version = write(c, seat.companyId, t.name, row.id, values, seat.memberId, seat.device, at, old, seat.session)
         lookup.put(t.name, row.id, read(c, seat.companyId, t.name, listOf(row.id)).getValue(row.id))
         if (old == null || old["party_id"] != new["party_id"]) knowParty(c, seat, lookup, t.name, new)
         return PushResult(row.table, row.id, row.mutation, version)
@@ -137,7 +143,7 @@ class Books(private val db: Db) {
         val role = People.role(table, row) { lookup.get("document", it) } ?: return
         val id = row["party_id"] as String
         val party = lookup.get("party", id)?.takeIf { it["deleted_at"] == null && it[role] != 1L } ?: return
-        write(c, seat.companyId, "party", id, mapOf(role to 1L), seat.memberId, "server", known = party)
+        write(c, seat.companyId, "party", id, mapOf(role to 1L), seat.memberId, "server", known = party, session = seat.session)
         lookup.put("party", id, read(c, seat.companyId, "party", listOf(id)).getValue(id))
     }
 
@@ -284,12 +290,13 @@ class Books(private val db: Db) {
     /** The log, newest first, for whoever runs the company. Records and columns they may not see are left out here too. */
     fun history(c: Connection, seat: Seat, q: HistoryRequest): HistoryResponse {
         if (!seat.access.view(Area.Admin)) throw Refused(403, "Only someone in charge of the company can see who changed what.")
-        class Entry(val version: Long, val table: String, val id: String, val member: String?, val device: String, val at: Long, val changes: JsonObject)
+        class Entry(val version: Long, val table: String, val id: String, val member: String?, val device: String, val at: Long, val changes: JsonObject, val session: String)
         val limit = q.limit.coerceIn(1, 1000)
         val found = c.query(
-            "SELECT version, tbl, id, member_id, device, at, changes FROM _log WHERE company_id = ? AND version < ? AND tbl != 'conflict' ORDER BY version DESC LIMIT ?",
-            seat.companyId, if (q.before > 0) q.before else Long.MAX_VALUE, limit + 1,
-        ) { Entry(it.getLong(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5), it.getLong(6), Json.parseToJsonElement(it.getString(7)).jsonObject) }
+            "SELECT version, tbl, id, member_id, device, at, changes, session FROM _log WHERE company_id = ? AND version < ? AND tbl != 'conflict' " + (if (q.session.isEmpty()) "" else "AND session = ? ") +
+                "ORDER BY version DESC LIMIT ?",
+            *listOfNotNull(seat.companyId, if (q.before > 0) q.before else Long.MAX_VALUE, q.session.ifEmpty { null }, limit + 1).toTypedArray(),
+        ) { Entry(it.getLong(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5), it.getLong(6), Json.parseToJsonElement(it.getString(7)).jsonObject, it.getString(8).orEmpty()) }
         val lookup = Lookup(c, seat.companyId)
         val page = found.take(limit)
         page.groupBy { it.table }.forEach { (table, list) -> lookup.load(table, list.map { it.id }); lookup.parentsOf(table, list.mapNotNull { lookup.get(table, it.id) }) }
@@ -299,7 +306,7 @@ class Books(private val db: Db) {
             if (!seat.access.sees(e.table, row, lookup::get)) return@mapNotNull null
             val hidden = seat.access.hidden(e.table, row) + "raw_text"
             val changes = JsonObject(e.changes - hidden)
-            if (changes.isEmpty()) null else HistoryEntry(e.version, e.at, e.member, e.device.startsWith("desk-"), e.table, e.id, toJson(t, row - hidden), changes)
+            if (changes.isEmpty()) null else HistoryEntry(e.version, e.at, e.member, e.device.startsWith("desk-"), e.table, e.id, toJson(t, row - hidden), changes, e.session)
         }
         val wanted = HashMap<String, MutableSet<String>>()
         entries.forEach { e ->
@@ -314,7 +321,11 @@ class Books(private val db: Db) {
         fun name(table: String, id: String): String? = lookup.get(table, id)?.let { r -> History.title(table, r) { other -> other?.let { o -> if (table == "txn") lookup.get("party", o)?.get("name") as String? else null } } }
         // Being named in a record doesn't open another one: names follow the same rules.
         wanted.forEach { (table, ids) -> ids.forEach { id -> if (lookup.get(table, id)?.let { seat.access.sees(table, it, lookup::get) } == true) name(table, id)?.takeIf { it.isNotBlank() }?.let { names[id] = it } } }
-        return HistoryResponse(entries, names, if (found.size > limit) page.last().version else 0)
+        val sessions = (entries.map { it.session } + q.session).filter { it.isNotEmpty() }.distinct().mapNotNull { id ->
+            // Only of people in this company: the server may have others.
+            c.query("SELECT s.device_name, s.created_at FROM _session s JOIN member m ON m.user_id = s.user_id AND m.company_id = ? WHERE s.id = ?", seat.companyId, id) { SignInName(it.getString(1), it.getLong(2)) }.firstOrNull()?.let { id to it }
+        }.toMap()
+        return HistoryResponse(entries, names, if (found.size > limit) page.last().version else 0, sessions)
     }
 
     // ---- Files
@@ -361,7 +372,7 @@ class Books(private val db: Db) {
         }
 
         /** Saves the columns that really change, gives the row the next version and writes down who changed what. */
-        fun write(c: Connection, company: String, table: String, id: String, values: Row, memberId: String?, device: String, at: Long = Auth.now(), known: Row? = null): Long {
+        fun write(c: Connection, company: String, table: String, id: String, values: Row, memberId: String?, device: String, at: Long = Auth.now(), known: Row? = null, session: String? = null): Long {
             val t = Tables.byName(table)!!
             val old = known ?: read(c, company, table, listOf(id))[id]
             val changed = if (old == null) defaults(t) + values else values.filter { (k, v) -> old[k] != v }
@@ -375,7 +386,7 @@ class Books(private val db: Db) {
             }
             c.run("INSERT INTO _index (company_id, tbl, id, version) VALUES (?, ?, ?, ?) ON CONFLICT (company_id, tbl, id) DO UPDATE SET version = EXCLUDED.version", company, table, id, version)
             val log = JsonObject(changed.filter { (k, v) -> old != null || v != t.column(k)?.default }.mapValues { (k, v) -> if (old == null) JsonArray(listOf(json(v))) else JsonArray(listOf(json(old[k]), json(v))) })
-            c.run("INSERT INTO _log (company_id, version, tbl, id, member_id, device, at, received_at, changes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)", company, version, table, id, memberId, device, at, Auth.now(), log.toString())
+            c.run("INSERT INTO _log (company_id, version, tbl, id, member_id, device, at, received_at, changes, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)", company, version, table, id, memberId, device, at, Auth.now(), log.toString(), session)
             return version
         }
 

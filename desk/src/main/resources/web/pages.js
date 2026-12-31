@@ -1,4 +1,4 @@
-import { $, S, el, say, uuid, device, setToken, call, forget, desk, change, rows, names, company, can, decimal, money, amount, totals, hours, day, isoDay, clock, field, fields, dialog, editRow, table, preset, monthChart, bars, files, preview } from './app.js';
+import { $, S, el, suggest, half, say, uuid, device, setToken, call, forget, desk, change, rows, names, company, can, decimal, money, amount, totals, hours, day, isoDay, clock, field, fields, dialog, editRow, table, preset, monthChart, bars, files, preview } from './app.js';
 
 import { DESKTOP, welcome, computerCards } from './computer.js';
 
@@ -33,7 +33,7 @@ async function choices(companyId) {
     parties: await get('party'), projects: await get('project'),
     orders: await get('document', (d) => d.type === 'work_order' && !['invoiced', 'cancelled', 'done'].includes(d.status)), accounts: await get('money_account'), categories: await get('category'),
     tasks: (await get('task')).sort((a, b) => a.position - b.position),
-    assets: await get('asset'), items: await get('item'), rates: await get('rate'), taxes: await get('tax_rate'), members: await get('member', (m) => m.active),
+    units: await desk('unitNames', { company: companyId }).catch(() => []), assets: await get('asset'), items: await get('item'), rates: await get('rate'), taxes: await get('tax_rate'), members: await get('member', (m) => m.active),
   };
   const old = Object.assign({}, ...await Promise.all(['party', 'project', 'document', 'task', 'money_account', 'category', 'asset', 'item'].map((t) => names(t))));
   const pick = (k, label, key, more = {}) => ({ k, label, type: 'pick', options: () => c[key].map((r) => [r.id, r.type === 'work_order' ? docName(r, old) : r.name]), was: (id) => old[id] && (old[id].name || docName(old[id], old)), ...more });
@@ -59,7 +59,7 @@ async function choices(companyId) {
   c.asset = (m = {}, owner = () => null) => pick('asset_id', 'Vehicle or asset', 'assets', { add: add('asset', 'vehicle or asset', ASSET.map((f) => (f.k === 'party_id' ? c.customer('party_id', { label: 'Belongs to', none: 'Us' }) : f)), 'assets', () => ({ category: 'vehicle', meter_unit: distance, party_id: owner() })),
     options: () => { const o = owner(), g = (a) => (!a.party_id ? 'Ours' : a.party_id === o || !o ? old[a.party_id]?.name || 'Customer' : 'Other customers'), rank = (a) => (a.party_id && a.party_id === o ? 0 : a.party_id ? (o ? 2 : 1) : 0.5); return [...c.assets].sort((a, b) => rank(a) - rank(b)).map((a) => [a.id, assetName(a), g(a)]); }, was: (id) => old[id]?.name, ...m });
   c.item = (m) => pick('item_id', 'Item', 'items', { options: () => c.items.map((i) => [i.id, [i.name, i.size, i.part_number].filter(Boolean).join(' · ')]), ...m });
-  c.newItem = (row) => add('item', 'item', [{ k: 'name', label: 'Name', need: true, wide: true }, { k: 'part_number', label: 'Our part number' }, { k: 'size', label: 'Size' }, { k: 'unit', label: 'Unit (ea, ft, box …)' }, { k: 'category', label: 'Group' }, { k: 'cost_price', label: 'What it costs us', type: 'price' }, { k: 'markup_percent', label: 'Markup %', type: 'percent' }, { k: 'sell_price', label: 'Sell price (used without markup)', type: 'price' }], 'items', row);
+  c.newItem = (row) => add('item', 'item', [{ k: 'name', label: 'Name', need: true, wide: true }, { k: 'part_number', label: 'Our part number' }, { k: 'size', label: 'Size' }, { k: 'unit', label: 'Unit (ea, ft, box …)', offer: () => c.units }, { k: 'category', label: 'Group' }, { k: 'cost_price', label: 'What it costs us', type: 'price' }, { k: 'markup_percent', label: 'Markup %', type: 'percent' }, { k: 'sell_price', label: 'Sell price (used without markup)', type: 'price' }], 'items', row);
   c.rate = (m) => pick('rate_id', 'Rate', 'rates', m);
   c.tax = (m) => pick('tax_rate_id', 'Sales tax', 'taxes', { none: 'No tax', ...m });
   return c;
@@ -307,7 +307,7 @@ async function lineTable(d, lines, k, touch, edit, timeLines = {}, tasks = [], {
     else if (task !== undefined) { const i = lines.findLastIndex((l) => taskOf(l) === task); if (i >= 0) at = i + 1; }
     lines.splice(at, 0, ...some);
   }
-  const add = (l, after, task) => { const n = blank({ ...l, task_id: after ? taskOf(after) : task ?? null }); insert([n], after, task ?? null); if (tasks.length) shut.delete(foldKey(d, taskOf(n))); changed(); document.getElementById('l' + n.id)?.querySelector('[aria-label=Description]')?.focus(); };
+  const add = (l, after, task) => { const n = blank({ ...l, task_id: after ? taskOf(after) : task ?? null }); insert([n], after, task ?? null); if (tasks.length) shut.delete(foldKey(d, taskOf(n))); changed(); document.getElementById('l' + n.id)?.querySelector('[aria-label=Item]')?.focus(); };
 
   // ---- Cut, copy and paste
   const inOrder = (list) => lines.filter((l) => list.includes(l));
@@ -387,7 +387,9 @@ async function lineTable(d, lines, k, touch, edit, timeLines = {}, tasks = [], {
   // Part number, purchase order, vehicle and its meter, under each line that has them or under all when asked for.
   const DETAILS = ['part_number', 'po_number', 'asset_id', 'meter'], dated = lines.some((l) => l.date) || extras.length > 0, cells = (edit ? 1 : 0) + (dated ? 1 : 0) + 3 + (prices ? (buying ? 3 : 4) : 0);
   const sub = (l, inside) => {
-    if (!details && !DETAILS.some((x) => l[x])) return null;
+    // The part number of an inventory item goes without saying, so it doesn't open the row.
+    const usual = l.part_number && k.items.find((i) => i.id === l.item_id)?.part_number === l.part_number;
+    if (!details && !DETAILS.some((x) => l[x] && !(usual && x === 'part_number'))) return null;
     const box = el('div.subs');
     const fill = () => {
       const a = vehicleOf(l, k), unit = l.meter ? l.meter_unit : a ? a.meter_unit : '';
@@ -415,16 +417,34 @@ async function lineTable(d, lines, k, touch, edit, timeLines = {}, tasks = [], {
     // Every row that can be picked, with the groups among them.
     const heads = () => tasks.filter((t) => t.document_id === d.id || mine().some((l) => l.task_id === t.id)), all = () => [...heads(), ...mine()];
     top.some_ = all;
+    // An item from the inventory brings its price, unit and part number along.
+    const fromStock = (i) => ({ kind: 'item', item_id: i.id, description: [i.name, i.size].filter(Boolean).join(', '), unit: i.unit, unit_price: buying || i.markup_percent ? i.cost_price : i.sell_price, markup_percent: buying ? 0 : i.markup_percent, unit_cost: i.cost_price, part_number: i.part_number, taxable: i.taxable ? rule('item') : 0 });
+    /** What it is, with its note beside it, or below where it is narrow. */
+    const itemCell = (l) => {
+      if (!edit) return el('td', {}, l.description, l.note ? el('div.small.dim', { textContent: l.note }) : null);
+      const mark = el('button.mini.stock', { type: 'button', textContent: '▣', onclick: () => { Object.assign(l, { item_id: null, kind: 'other' }); look(); touch(); } });
+      const look = () => { const i = l.item_id && k.items.find((x) => x.id === l.item_id); mark.hidden = !l.item_id; mark.title = `From the inventory${i ? `: ${i.name}` : ''}. Click to only keep the text`; mark.setAttribute('aria-label', mark.title); };
+      const text = field({ k: 'description', label: 'Item', bare: true }, l, () => { if (!l.description.trim() && l.item_id) { l.item_id = null; l.kind = 'other'; look(); } touch(); });
+      const use = (i) => { Object.assign(l, fromStock(i)); changed(); document.getElementById('l' + l.id)?.querySelector('[aria-label=Quantity]')?.select(); };
+      const hints = l.kind === 'labor' || timeLines[l.id] ? null : suggest(text, (words) => {
+        const about = (i) => [i.name, i.size, i.part_number].filter(Boolean).join(' · '), typed = text.value.trim();
+        const hits = k.items.filter((i) => { const s = about(i).toLowerCase(); return words.every((w) => s.includes(w)); }).slice(0, 8);
+        return [...hits.map((i) => [about(i) + (prices ? ` · ${(cur(d) || '$') + decimal(buying ? i.cost_price : i.markup_percent ? half(i.cost_price * (100000 + i.markup_percent), 100000) : i.sell_price, 4, 2)}` : ''), () => use(i)]),
+          ...(can('inventory', 'edit', d.company_id) && !k.items.some((i) => i.name.toLowerCase() === typed.toLowerCase()) ? [[`+ Add “${typed}” to the inventory`, async () => { try { const r = await k.newItem(() => ({ unit: l.unit || 'ea', taxable: 1, track_stock: 1, cost_price: buying ? l.unit_price : l.unit_cost, sell_price: buying ? 0 : l.unit_price, part_number: l.part_number }))(typed, l); const i = r?.id && k.items.find((x) => x.id === r.id); if (i) use(i); } catch (e) { say(e.message); } }]] : [])];
+      });
+      look();
+      return el('td.edit.item', {}, el('div.item-note', {}, el('div.what', {}, text, mark, hints), field({ k: 'note', label: 'Note', bare: true, hint: 'Note' }, l, () => touch())));
+    };
     const row = (l, shown, inside, cut) => {
       const under = sub(l, inside), total = el('td.num', { textContent: prices ? cash(d, amount(l)) : '' });
       const cell = (f) => (edit && !(timeLines[l.id] && f.k === 'qty') ? el('td.edit', {}, field({ ...f, bare: true }, l, () => { total.textContent = cash(d, amount(l)); touch(); sums(); })) : el(f.type ? 'td.num' : 'td', { textContent: f.type ? decimal(l[f.k] || 0, { qty: 3, price: 4, percent: 3 }[f.type]) : l[f.k] }));
-      return [el('tr.line' + (under ? '.has-sub' : '') + (inside ? '.in' : '') + (cut ? '.cut' : ''), { id: 'l' + l.id },
+      return [el('tr.line' + (under ? '.has-sub' : '') + (inside ? '.in' : '') + (cut ? '.cut' : ''), { id: 'l' + l.id, onkeydown: (e) => { if (edit && e.key === 'Enter' && !e.defaultPrevented && !e.isComposing && e.target.matches('input:not([type=checkbox])')) { e.preventDefault(); add({}, l); } } },
         edit ? el('td.lead', {}, el('input.pick', { type: 'checkbox', value: l.id, 'aria-label': 'Select', onclick: (e) => toggle(l, e.shiftKey, shown) }), small('✕', 'Delete this line', () => remove([l])), small('+', 'Add a line below', () => add({}, l), '.more'), clipboard() ? small(pasteSign(), 'Paste below', () => paste(l), '.more') : null) : null,
-        dated ? el('td.small.dim', { textContent: day(l.date) }) : null, cell({ k: 'description', label: 'Description' }), cell({ k: 'qty', label: 'Quantity', type: 'qty' }), cell({ k: 'unit', label: 'Unit' }),
-        prices ? [cell({ k: 'unit_price', label: 'Price each', type: 'price' }), buying ? null : cell({ k: 'markup_percent', label: 'Markup %', type: 'percent' }), el('td', {}, el('input', { type: 'checkbox', checked: !!l.taxable, disabled: !edit, 'aria-label': 'Taxed', onchange: (e) => { l.taxable = e.target.checked ? 1 : 0; touch(); sums(); } })), total] : null), under];
+        dated ? el('td.small.dim', { textContent: day(l.date) }) : null, itemCell(l), cell({ k: 'qty', label: 'Quantity', type: 'qty' }), cell({ k: 'unit', label: 'Unit', offer: () => k.units }),
+        prices ? [cell({ k: 'unit_price', label: 'Price each', type: 'price' }), buying ? null : cell({ k: 'markup_percent', label: 'Markup %', type: 'percent' }), el('td.mid', {}, el('input', { type: 'checkbox', checked: !!l.taxable, disabled: !edit, 'aria-label': 'Taxed', onchange: (e) => { l.taxable = e.target.checked ? 1 : 0; touch(); sums(); } })), total] : null), under];
     };
     const other = (x, shown, inside) => el('tr.line.extra.open' + (inside ? '.in' : ''), { onclick: x.open, title: 'Open' }, edit ? el('td.lead', { onclick: (e) => e.stopPropagation() }, el('input.pick', { type: 'checkbox', value: x.id, 'aria-label': 'Select', onclick: (e) => toggle(x, e.shiftKey, shown) }), x.fixed ? null : small('✕', 'Delete', () => onExtras([x], 'delete'))) : null,
-      el('td.small.dim', { textContent: day(x.date) }), el('td', {}, el('span.tag', { textContent: x.kind }), ' ' + x.text, x.about ? el('span.small.dim', { textContent: ' · ' + x.about }) : null), el('td.num', { textContent: x.qty }), el('td', { textContent: x.unit }), prices ? [el('td.num', { textContent: x.each }), buying ? null : el('td'), el('td'), el('td.num', { textContent: x.cents === null ? '' : cash(d, x.cents) })] : null);
+      el('td.small.dim', { textContent: day(x.date) }), el('td.long', { title: [x.text, x.about].filter(Boolean).join(' · ') }, el('span.tag', { textContent: x.kind }), ' ' + x.text, x.about ? el('span.small.dim', { textContent: ' · ' + x.about }) : null), el('td.num', { textContent: x.qty }), el('td', { textContent: x.unit }), prices ? [el('td.num', { textContent: x.each }), buying ? null : el('td'), el('td'), el('td.num', { textContent: x.cents === null ? '' : cash(d, x.cents) })] : null);
     function drawPart() {
       const c = clipboard(), cut = new Set(c?.cut && c.doc === d.id ? c.lines.map((l) => l.id) : []), shown = mine(), grouped = tasks.length > 0, rows_ = [];
       const groups = grouped ? [null, ...tasks.map((t) => t.id)] : [undefined];
@@ -445,16 +465,15 @@ async function lineTable(d, lines, k, touch, edit, timeLines = {}, tasks = [], {
       });
       body.replaceChildren(...rows_);
       if (!shown.length && !rows_.length) body.append(el('tr', {}, el('td.dim', { colSpan: cells, textContent: 'No lines yet.' })));
-      top.replaceChildren(...[...(edit ? [el('th.lead', {}, tick(all(), 'Select everything'), small('+', 'Add a line at the top', () => { const n = blank({ task_id: taskOf(lines[0] || {}) }); lines.unshift(n); changed(); document.getElementById('l' + n.id)?.querySelector('[aria-label=Description]')?.focus(); }))] : []),
-        ...[...(dated ? ['Date'] : []), 'Description', 'Quantity', 'Unit', ...(prices ? ['Price each', ...(buying ? [] : ['Markup %']), 'Taxed', 'Amount'] : [])].map((h) => el(h === 'Amount' ? 'th.num' : 'th', { textContent: h }))]);
+      top.replaceChildren(...[...(edit ? [el('th.lead', {}, tick(all(), 'Select everything'), small('+', 'Add a line at the top', () => { const n = blank({ task_id: taskOf(lines[0] || {}) }); lines.unshift(n); changed(); document.getElementById('l' + n.id)?.querySelector('[aria-label=Item]')?.focus(); }))] : []),
+        ...[...(dated ? ['Date'] : []), 'Item', 'Qty', 'Unit', ...(prices ? ['Price each', ...(buying ? [] : ['Markup %']), 'Taxed', 'Amount'] : [])].map((h) => el({ Item: 'th.item', Unit: 'th', Date: 'th', Taxed: 'th.mid' }[h] || 'th.num', { textContent: h }))]);
       if (edit) tools.replaceChildren(...[btn('', '+ Line', () => add({}, null)), buying ? null : btn('', '+ Labor', () => add({ kind: 'labor', description: 'Labor', unit: 'hr' }, null)), item, newTask ? btn('', '+ Group', async () => { const r = await dialog('New group', [{ k: 'name', label: 'Name, like Electrical', need: true, wide: true }], {}, { save: async (x) => x, label: 'Add' }); if (r) { newTask(r.name); changed(); } }) : null,
         c ? btn('warm', `Paste ${plural(c.lines.length, 'line')}`, () => paste(null)) : null, c ? btn('plain', c.cut ? 'Don’t move them' : 'Forget the copy', () => { setClip(null); draw(); }) : null,
         btn('plain', details ? 'Hide PO, vehicle and part number' : 'PO, vehicle and part number per line', () => { details = !details; localStorage.setItem('lineDetails', details ? '1' : ''); draw(); })].filter(Boolean));
     }
     const item = k.items.length ? el('select', { 'aria-label': 'Add an item', style: 'width:auto', onchange: () => {
       const i = k.items.find((x) => x.id === item.value); item.value = ''; if (!i) return;
-      const sell = i.markup_percent ? i.cost_price : i.sell_price;
-      add({ kind: 'item', item_id: i.id, description: [i.name, i.size].filter(Boolean).join(', '), unit: i.unit, unit_price: buying ? i.cost_price : sell, markup_percent: buying ? 0 : i.markup_percent, unit_cost: i.cost_price, part_number: i.part_number, taxable: i.taxable ? rule('item') : 0 }, null);
+      add(fromStock(i), null);
     } }, el('option', { value: '', textContent: '+ Item from inventory' }), k.items.map((i) => el('option', { value: i.id, textContent: [i.name, i.size, i.part_number].filter(Boolean).join(' · ') }))) : null;
     const chosen = () => lines.filter((l) => picked.has(l.id)), others = () => extras.filter((x) => picked.has(x.id)), sets = () => tasks.filter((t) => picked.has(t.id));
     const wipe = async () => { const l = chosen(), x = others(), g = sets(), n = l.length + x.length; if (!confirm(g.length ? `Delete ${g.length === 1 ? `the group “${g[0].name}”` : plural(g.length, 'group')}${n ? ` and ${plural(n, 'selected row')}` : ''}?` : n === 1 ? 'Delete this?' : `Delete these ${n}?`)) return; if (l.length) remove(l); if (g.length) await drop(g, x); else if (x.length) await onExtras(x, 'delete', undefined, true); };
@@ -548,7 +567,7 @@ pages.doc = async (id) => {
 
   // ---- Saving
   // An empty line that was just added waits until something is on it.
-  const empty = (l) => !l.updated_at && !l.description && !l.unit_price && !l.item_id && !l.part_number;
+  const empty = (l) => !l.updated_at && !l.description && !l.note && !l.unit_price && !l.item_id && !l.part_number;
   const save = async () => {
     const sent = { ...d }, r = await change('saveDocument', { document: d, lines: lines.filter((l) => !empty(l)), tasks: tasks.filter((x) => x.fresh).map(({ actions, worked, fresh: _, ...x }) => x) });
     const { lines: stored, tasks: known, ...now } = r;
@@ -645,7 +664,7 @@ pages.doc = async (id) => {
 
   fill(); heads();
   const main = [], buttons = [state,
-    BUYING.includes(d.type) && d.type !== 'purchase_order' ? null : btn('', 'Print or PDF', async () => { await flush(); await print(d, lines.filter((l) => !empty(l)), parties[d.party_id], tasks); }),
+    BUYING.includes(d.type) && d.type !== 'purchase_order' ? null : btn('', 'Print or PDF', async () => { await flush(); await printing(d, lines.filter((l) => !empty(l)), parties[d.party_id], tasks); }),
     fresh ? null : full.next.filter((n) => can(DOC[n.type].area, 'edit', c) && !(pays && d.total_cents < 0)).map((n) => btn('warm', '→ ' + n.label, convert(n.type))),
     !fresh && pays && edit && d.total_cents > 0 && d.status !== 'draft' ? btn('', 'Credit note', async () => { await flush(); draft = { ...(await desk('creditNote', { id: d.id })), fresh: true }; go('#/doc/new'); }, { title: 'Take back all or part of it' }) : null,
     order && can('time', 'own', c) ? btn('go', 'Punch in', async () => { await flush(); await punchIn(d); }) : null, order && pay ? btn('warm', '+ Purchase', async () => { await flush(); await editTxn({ company_id: c, work_order_id: d.id, project_id: d.project_id, billable: 1 }, 'expense'); }) : null];
@@ -675,9 +694,16 @@ async function payment(d, k, back = false) {
   if (ok) render();
 }
 
-async function print(d, lines, party, tasks = []) {
+/** A work order can go to the customer with prices, or to the job without them. */
+async function printing(d, lines, party, tasks) {
+  if (d.type !== 'work_order' || !can('sales', 'view', d.company_id)) { await print(d, lines, party, tasks); return; }
+  const how = { prices: 1 };
+  if (!(await dialog('Print the work order', [{ k: 'prices', label: 'Show prices, with the time and purchases so far', type: 'bool', wide: true }], how, { label: 'Print', save: async () => true }))) return;
+  if (!how.prices) await print(d, lines, party, tasks); else await print(d, await desk('printed', { id: d.id }), party, tasks, true);
+}
+async function print(d, lines, party, tasks = [], withPrices = false) {
   const cars = await names('asset'), car = cars[d.asset_id];
-  const own = (await names('company'))[d.company_id] || {}, t = totals(lines, d.tax_percent, d.discount_cents), priced = lines.some((l) => l.unit_price) && d.type !== 'work_order' || d.type === 'invoice';
+  const own = (await names('company'))[d.company_id] || {}, t = totals(lines, d.tax_percent, d.discount_cents), priced = lines.some((l) => l.unit_price) && d.type !== 'work_order' || d.type === 'invoice' || withPrices;
   let paid = 0;
   if (d.type === 'invoice') paid = (await desk('document', { id: d.id })).paid;
   const logo = own.logo_id && (await rows('attachment', { owner_id: own.id }, true)).find((a) => a.id === own.logo_id);
@@ -688,7 +714,7 @@ async function print(d, lines, party, tasks = []) {
     el('div', { style: 'display:flex;gap:60px;margin-bottom:20px' }, el('div', {}, el('b', { textContent: party?.name || '' }), el('pre', { textContent: [party?.contact, party?.address].filter(Boolean).join('\n') })), d.site_address ? el('div', {}, el('b', { textContent: 'Job' }), el('pre', { textContent: d.site_address })) : null),
     d.po_number || car ? el('p', { textContent: [d.po_number && `PO ${d.po_number}`, car && [car.name, [car.year, car.make, car.model].filter(Boolean).join(' '), car.plate, car.serial && `VIN/serial ${car.serial}`].filter((x, i, l) => x && l.indexOf(x) === i).join(', '), d.meter ? `${decimal(d.meter, 1)} ${d.meter_unit}` : ''].filter(Boolean).join(' · ') }) : null,
     d.title ? el('h3', { textContent: d.title }) : null, d.description ? el('pre', { textContent: d.description }) : null,
-    el('table', {}, el('thead', {}, el('tr', {}, [...(dated ? ['Date'] : []), 'Description', 'Quantity', ...(priced ? ['Price', 'Amount'] : [])].map((h) => el(['Date', 'Description'].includes(h) ? 'th' : 'th.num', { textContent: h })))), el('tbody', {}, inTasks(lines, tasks).map((l) => { if (l.heading) return el('tr', {}, el('td', { colSpan: (dated ? 3 : 2) + (priced ? 1 : 0) }, el('b', { textContent: l.heading })), priced ? el('td.num', {}, el('b', { textContent: cash(d, l.cents) })) : null); const each = l.markup_percent ? Math.round(l.unit_price * (1 + l.markup_percent / 100000)) : l.unit_price; return el('tr', {}, dated ? el('td', { textContent: day(l.date) }) : null, el('td', {}, l.description, lineAbout(l, cars[l.asset_id]) ? el('div.small.dim', { textContent: lineAbout(l, cars[l.asset_id]) }) : null), el('td.num', { textContent: `${decimal(l.qty, 3)} ${l.unit}` }), priced ? [el('td.num', { textContent: (cur(d) || '$') + decimal(each, 4, 2) }), el('td.num', { textContent: cash(d, amount(l)) })] : null); }))),
+    el('table', {}, el('thead', {}, el('tr', {}, [...(dated ? ['Date'] : []), 'Item', 'Quantity', ...(priced ? ['Price', 'Amount'] : [])].map((h) => el(['Date', 'Item'].includes(h) ? 'th' : 'th.num', { textContent: h })))), el('tbody', {}, inTasks(lines, tasks).map((l) => { if (l.heading) return el('tr', {}, el('td', { colSpan: (dated ? 3 : 2) + (priced ? 1 : 0) }, el('b', { textContent: l.heading })), priced ? el('td.num', {}, el('b', { textContent: cash(d, l.cents) })) : null); const each = l.markup_percent ? Math.round(l.unit_price * (1 + l.markup_percent / 100000)) : l.unit_price; return el('tr', {}, dated ? el('td', { textContent: day(l.date) }) : null, el('td', {}, l.description, l.note ? el('div.small', { textContent: l.note }) : null, lineAbout(l, cars[l.asset_id]) ? el('div.small.dim', { textContent: lineAbout(l, cars[l.asset_id]) }) : null), el('td.num', { textContent: `${decimal(l.qty, 3)} ${l.unit}` }), priced ? [el('td.num', { textContent: (cur(d) || '$') + decimal(each, 4, 2) }), el('td.num', { textContent: cash(d, amount(l)) })] : null); }))),
     priced ? el('div.totals', {}, el('table', {}, line('Subtotal', cash(d, t.subtotal)), t.discount ? line('Discount', '−' + cash(d, t.discount)) : null, d.tax_percent ? line(`Tax ${decimal(d.tax_percent, 3)}%`, cash(d, t.tax)) : null, line('Total', cash(d, t.total)), paid ? [line(paid < 0 ? 'Paid back or used' : 'Paid', cash(d, -paid)), line(t.total < paid ? 'Credit' : 'Balance due', cash(d, Math.abs(t.total - paid)))] : null)) : null,
     d.terms ? el('pre', { style: 'margin-top:26px', textContent: d.terms }) : null);
   document.body.append(paper);
@@ -896,8 +922,8 @@ pages.contact = async (id) => {
 pages.items = async () => {
   const sold = {}, pts = await names('party');
   (await rows('item_vendor').catch(() => [])).forEach((v) => { (sold[v.item_id] ||= []).push(v.party_id); });
-  const items = await rows('item'), stock = await desk('stock'), edit = can('inventory', 'edit'), sell = (i) => (i.markup_percent ? Math.round(i.cost_price * (1 + i.markup_percent / 100000)) : i.sell_price);
-  const list = [{ k: 'name', label: 'Name', need: true, wide: true }, { k: 'description', label: 'Description', type: 'area', wide: true }, { k: 'part_number', label: 'Our part number' }, { k: 'barcode', label: 'Barcode' }, { k: 'size', label: 'Size' }, { k: 'weight', label: 'Weight' }, { k: 'unit', label: 'Unit (ea, ft, box …)' }, { k: 'category', label: 'Group' }, { k: 'location', label: 'Where it is kept' },
+  const units = await desk('unitNames', { company: S.company || S.state.companies[0]?.id }).catch(() => []), items = await rows('item'), stock = await desk('stock'), edit = can('inventory', 'edit'), sell = (i) => (i.markup_percent ? Math.round(i.cost_price * (1 + i.markup_percent / 100000)) : i.sell_price);
+  const list = [{ k: 'name', label: 'Name', need: true, wide: true }, { k: 'description', label: 'Description', type: 'area', wide: true }, { k: 'part_number', label: 'Our part number' }, { k: 'barcode', label: 'Barcode' }, { k: 'size', label: 'Size' }, { k: 'weight', label: 'Weight' }, { k: 'unit', label: 'Unit (ea, ft, box …)', offer: () => units }, { k: 'category', label: 'Group' }, { k: 'location', label: 'Where it is kept' },
     { k: 'cost_price', label: 'What it costs us', type: 'price' }, { k: 'markup_percent', label: 'Markup %', type: 'percent' }, { k: 'sell_price', label: 'Sell price (used without markup)', type: 'price' }, { k: 'taxable', label: 'Taxed', type: 'bool' }, { k: 'track_stock', label: 'Keep count of stock', type: 'bool' }, { k: 'min_qty', label: 'Remind me below', type: 'qty' }, { k: 'archived', label: 'Archived', type: 'bool' }];
   const open = async (row) => {
     const k = await choices(row.company_id), sup = await names('party'), it = { ...row }, vendors = row.id ? await rows('item_vendor', { item_id: row.id }, true) : [], box = el('div');
@@ -1041,21 +1067,49 @@ pages.settings = async () => {
   out.push(card('About BookWatch ' + about.version, !st.admin || DESKTOP ? null : !about.checks ? el('p.dim', { textContent: 'Looking for new versions is turned off with UPDATE_CHECK in the YAML of this server.' }) : el('div', {}, field({ k: 'auto', label: 'Check for new versions once a day', type: 'bool' }, sw, async () => { try { await call('PUT', '/updates', { auto: !!sw.auto }); say('Saved.', true); } catch (e) { say(e.message); } render(); }), el('p.small.dim', { textContent: 'This is for this server. Each phone has its own switch in the settings of the app.' })),
     about.checks ? el('div.tools', {}, btn('', 'Look for a new version', () => { checkNow = true; render(); }), el('span.dim', { textContent: about.problem || (about.newer.length ? `Version ${about.newer[0].version} is available.` : asked ? 'You have the newest version.' : about.auto ? 'BookWatch asks GitHub once a day; nothing about you or your books is sent.' : 'BookWatch only asks GitHub when you press the button.') })) : null,
     el('h3', { textContent: 'What changed' }), about.versions.map((r, i) => { const d = el('details', {}, el('summary', { textContent: 'Version ' + r.version + (r.version === about.version ? ' (this one)' : '') }), notes(r)); d.open = i === 0; return d; })));
-  if (!DESKTOP) out.push(card('Account', el('p', { textContent: `Signed in as ${st.username}.` }), el('div.tools', {}, btn('', 'Change password', async () => { if (await dialog('Change password', [{ k: 'current', label: 'Now', type: 'password', need: true }, { k: 'new', label: 'New, at least 10 characters', type: 'password', need: true }], {}, { save: (x) => call('POST', '/password', x) })) say('Changed.', true); }), btn('danger', 'Sign out', async () => { await call('POST', '/logout').catch(() => {}); setToken(null); location.reload(); }))));
+  if (!DESKTOP) out.push(card('Account', el('p', { textContent: `Signed in as ${st.username}.` }), el('div.tools', {}, btn('', 'Change password', async () => { if (await dialog('Change password', [{ k: 'current', label: 'Now', type: 'password', need: true }, { k: 'new', label: 'New, at least 10 characters', type: 'password', need: true }], {}, { save: (x) => call('POST', '/password', x) })) say('Changed.', true); }), btn('', 'Sign-ins', () => go('#/signins')), btn('danger', 'Sign out', async () => { await call('POST', '/logout').catch(() => {}); setToken(null); location.reload(); }))));
   return out;
 };
 /** Who changed what, newest first. Older changes are fetched when asked for. */
 const past = {};
-pages.history = async (c) => {
+pages.history = async (c, query) => {
   if (!S.state.companies.some((x) => x.id === c)) { go('#/settings'); return []; }
-  const load = async (before) => { const r = await desk('history', { company: c, before }); past[c] = { next: r.next, list: [...(before ? past[c].list : []), ...r.entries] }; };
-  if (!past[c]?.more) await load(0); else past[c].more = false;
-  const { list, next } = past[c];
-  return [head(`History of ${company(c).name}`, btn('', 'Back', () => go('#/settings'))), table('history', list, [
-    { name: 'When', date: true, first: 'desc', get: (h) => isoDay(new Date(h.at)), show: (h) => el('span', { textContent: `${day(isoDay(new Date(h.at)))}, ${clock(h.at)}` }) }, { name: 'Who', get: (h) => h.who, show: (h) => el('div', {}, h.who, h.web ? el('div.small.dim', { textContent: 'on the web' }) : null) },
+  // All changes, or those made in one sign-in.
+  const session = query.get('signin') || '', id = c + session;
+  const load = async (before) => { const r = await desk('history', { company: c, before, session }); past[id] = { next: r.next, device: r.device, list: [...(before ? past[id].list : []), ...r.entries] }; };
+  if (!past[id]?.more) await load(0); else past[id].more = false;
+  const { list, next, device: on } = past[id], place = (h) => (h.device ? `${h.who}, ${h.device}, since ${day(isoDay(new Date(h.since)))}` : 'Not written down');
+  return [head(`History of ${company(c).name}`, session ? btn('', 'Show everything', () => go('#/history/' + c)) : null, btn('', 'Back', () => (session ? history.back() : go('#/settings')))),
+    session ? el('p', { textContent: `Only what was changed in one sign-in${on ? ': ' + [list[0]?.who, on].filter(Boolean).join(', ') : ''}.` }) : null, table('history' + session, list, [
+    { name: 'When', date: true, first: 'desc', get: (h) => isoDay(new Date(h.at)), show: (h) => el('span', { textContent: `${day(isoDay(new Date(h.at)))}, ${clock(h.at)}` }) },
+    { name: 'Who', get: (h) => h.who, text: (h) => `${h.who} ${h.device}`, show: (h) => el('div', {}, h.who, h.device ? el('div.small', {}, session ? el('span.dim', { textContent: h.device }) : el('a', { href: `#/history/${c}?signin=${h.session}`, title: 'Everything from this sign-in', textContent: h.device })) : h.web ? el('div.small.dim', { textContent: 'on the web' }) : null) },
     { name: 'What', get: (h) => `${h.kind} ${h.title}`, show: (h) => el('div', {}, el('b', { textContent: h.title || h.kind }), el('div.small.dim', { textContent: h.kind })) }, { name: 'Change', get: (h) => `${h.action} ${h.lines.join(' ')}`, show: (h) => el('div', {}, tag(h.action, h.action), h.lines.map((l) => el('div.small', { textContent: l }))) },
-  ], { filters: [{ name: 'Who', get: (h) => h.who }, { name: 'Kind', get: (h) => h.kind }, { name: 'Change', get: (h) => h.action }] }),
-  next ? el('div.tools', {}, btn('', 'Load older changes', async () => { await load(next); past[c].more = true; render(); }), el('span.dim', { textContent: `These go back to ${day(isoDay(new Date(Math.min(...list.map((h) => h.at)))))}. Search and filters only look at what is loaded.` })) : el('p.dim', { textContent: 'That is everything.' })];
+  ], { filters: [{ name: 'Who', get: (h) => h.who }, { name: 'Sign-in', get: (h) => h.session || '-', label: place }, { name: 'Where', short: true, get: (h) => (h.web ? 'Web page' : 'App') }, { name: 'Kind', get: (h) => h.kind }, { name: 'Change', short: true, get: (h) => h.action }] }),
+  next ? el('div.tools', {}, btn('', 'Load older changes', async () => { await load(next); past[id].more = true; render(); }), el('span.dim', { textContent: `These go back to ${list.length ? day(isoDay(new Date(Math.min(...list.map((h) => h.at))))) : 'today'}. Search and filters only look at what is loaded.` })) : el('p.dim', { textContent: 'That is everything.' })];
+};
+/** Who is signed in on a server and who was. In the desktop app [server] is one of the servers it is connected to. */
+let signinsSeen = false;
+pages.signins = async (server) => {
+  if (DESKTOP && !server) { go('#/settings'); return []; }
+  const { list } = DESKTOP ? await call('POST', '/desktop/signIns', { server }) : await call('GET', '/sessions');
+  if (!signinsSeen) { signinsSeen = true; preset('signins', 'Status', 'Signed in'); }
+  const when = (ms) => `${day(isoDay(new Date(ms)))}, ${clock(ms)}`, all = new Set(list.map((s) => s.userId)).size > 1;
+  const end = async (some) => {
+    if (!confirm(`${some.length === 1 ? `End the sign-in of ${some[0].person} on ${some[0].device}?` : `End these ${some.length} sign-ins?`}\n\nThe device has to sign in again before it can send or get anything. What is already on a phone or computer stays there.`)) return;
+    const body = { ids: some.map((s) => s.id) }; await (DESKTOP ? call('POST', '/desktop/endSignIns', { server, ...body }) : call('POST', '/sessions/end', body)); say('Ended.', true); render();
+  };
+  const firms = S.state.companies.filter((c) => can('admin', 'view', c.id));
+  const open = async (s) => {
+    const r = { company: firms.length ? (firms.find((c) => c.id === S.company) || firms[0]).id : null };
+    if (firms.length > 1 && !(await dialog(`${s.person}, ${s.device}`, [{ k: 'company', label: 'Show what was changed in', type: 'select', options: () => firms.map((c) => [c.id, c.name]) }], r, { label: 'Show', save: async () => true }))) return;
+    go(`#/history/${r.company}?signin=${s.id}`);
+  };
+  return [head('Sign-ins', btn('', 'Back', () => go('#/settings'))), el('p.dim', { textContent: `Every phone, computer and browser that is or was signed in${all ? ' to this server' : ''}.${firms.length ? ' Open one to see what was changed with it.' : ''} Changing a password ends that person’s other sign-ins.` }), table('signins', list, [
+    { name: 'Person', get: (s) => s.person, text: (s) => `${s.person} ${s.username}`, show: (s) => el('div', {}, el('b', { textContent: s.person }), el('div.small.dim', { textContent: s.username })) },
+    { name: 'Device', get: (s) => s.device, show: (s) => el('div', {}, s.device, s.current ? [' ', tag('done', 'This one')] : null) }, { name: 'Address', get: (s) => s.address },
+    { name: 'Signed in', get: (s) => s.since, text: (s) => when(s.since), num: true, show: (s) => el('span', { textContent: when(s.since) }) }, { name: 'Last used', first: 'desc', num: true, get: (s) => s.used, text: (s) => when(s.used), show: (s) => el('span', { textContent: when(s.used) }) },
+    { name: 'Status', get: (s) => (s.ended ? 'Ended' : 'Signed in'), text: (s) => s.how, show: (s) => (s.ended ? el('div', {}, s.how || 'Ended', el('div.small.dim', { textContent: when(s.ended) })) : tag('paid', 'Signed in')) },
+  ], { open: firms.length ? open : undefined, can: (s) => !s.ended && !s.current, actions: [{ label: 'End sign-in', cls: 'danger', run: end }], filters: [{ name: 'Status', short: true, get: (s) => (s.ended ? 'Ended' : 'Signed in') }, { name: 'Person', get: (s) => s.userId, label: (s) => s.person }, { name: 'Where', short: true, get: (s) => (s.web ? 'Web page' : 'App') }, { name: 'Device', get: (s) => s.device }] })];
 };
 const roleName = (a) => ROLES.find((r) => r[0].split(',').sort().join() === (a || '').split(',').sort().join())?.[1] || 'Custom';
 async function companyDialog(c) {
@@ -1085,7 +1139,7 @@ async function linkServer() {
 
 // ---- Around the pages
 const MENU = [['#/home', 'Home', () => true], ['#/time', 'Time', () => can('time', 'own')], ['#/work', 'Quotes, orders, invoices', () => can('work') || can('sales')], ['#/money', 'Money', () => can('money')], ['#/receipts', 'Receipts', () => can('purchasing', 'own')], ['#/buy', 'Purchasing', () => can('purchasing')], null, ['#/people', 'People', () => can('contacts')], ['#/items', 'Inventory', () => can('inventory')], ['#/assets', 'Vehicles and assets', () => can('assets')], ['#/projects', 'Projects', () => can('projects')], null, ['#/settings', 'Settings', () => true]];
-const PARENT = { history: 'settings', doc: 'work', invoice: 'work', asset: 'assets', project: 'projects', contact: 'people', customers: 'people', suppliers: 'people' };
+const PARENT = { history: 'settings', signins: 'settings', doc: 'work', invoice: 'work', asset: 'assets', project: 'projects', contact: 'people', customers: 'people', suppliers: 'people' };
 let current = '', turn = 0, ticking;
 async function render() {
   const mine = ++turn, [path, query] = (location.hash.slice(2) || 'home').split('?'), [name, arg] = path.split('/'), page = pages[name] ? name : 'home';

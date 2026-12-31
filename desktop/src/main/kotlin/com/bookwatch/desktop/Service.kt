@@ -16,6 +16,7 @@ import com.bookwatch.shared.sync.History
 import com.bookwatch.shared.sync.Invite
 import com.bookwatch.shared.sync.InviteRequest
 import com.bookwatch.shared.sync.ServerException
+import com.bookwatch.shared.sync.SignIns
 import com.bookwatch.shared.sync.UpdateInfo
 import com.bookwatch.shared.sync.Updates
 import com.bookwatch.shared.sync.unsent
@@ -123,6 +124,8 @@ class Service(private val p: Program, private val show: () -> Unit = {}) {
     private suspend fun act(what: String, q: JsonObject): JsonElement {
         when (what) {
             "status" -> Unit
+            "signIns" -> return ApiJson.encodeToJsonElement(SignIns.serializer(), SignIns(p.sync.signIns(server(q.str("server")))))
+            "endSignIns" -> return ApiJson.encodeToJsonElement(SignIns.serializer(), SignIns(p.sync.endSignIns(server(q.str("server")), (q["ids"] as? JsonArray).orEmpty().map { (it as JsonPrimitive).content })))
             "create" -> { val id = p.desk.create(q.str("name"), q.str("me"), q.flag("personal")); if (q.str("server").isNotEmpty()) p.accounts.move(id, server(q.str("server"))) }
             "login" -> p.accounts.login(q.str("url"), q.str("username"), q.str("password"))
             "join" -> p.accounts.join(q.str("url"), q.str("code"), q.str("name"), q.str("username"), q.str("password"))

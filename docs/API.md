@@ -9,6 +9,7 @@ The exact fields are in [`Api.kt`](../shared/src/commonMain/kotlin/com/bookwatch
 | `GET /health` | Version, and whether the server still needs its first login |
 | `POST /setup` | Makes the first login, with the setup code from the log |
 | `POST /login` · `POST /logout` · `POST /password` | Changing the password signs out all other devices |
+| `GET /sessions` · `POST /sessions/end` | Who is and was signed in (the server's owner: everyone; others: themselves), and ending sign-ins |
 | `GET /me` | Who I am, and my companies with what I may do in each |
 | `POST /join` · `POST /accept` | Use an invite: with a new login, or with the one I have |
 | `POST /companies` | A new company (server owner only) |
@@ -17,7 +18,7 @@ The exact fields are in [`Api.kt`](../shared/src/commonMain/kotlin/com/bookwatch
 | `POST /companies/{id}/push` | Send changes |
 | `POST /companies/{id}/pull` | Get changes since a version |
 | `POST /companies/{id}/rows` | Get certain rows, such as an old invoice that is opened |
-| `POST /companies/{id}/history` | Who changed what, newest first; needs “Company and people” |
+| `POST /companies/{id}/history` | Who changed what, newest first; needs “Company and people”. `session` asks for the changes of one sign-in |
 | `GET` / `PUT /companies/{id}/files/{attachment}` | A picture or PDF. Its SHA-256 has to match |
 | `PUT /companies/{id}/inbox?name=` | Hand in a receipt to be read |
 | `POST /desk/{action}` | Used by the web page only; may change at any time |

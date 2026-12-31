@@ -75,7 +75,7 @@ class Inbox(private val db: Db, private val files: Files, private val reader: Re
     }
 
     /** Adds one receipt for approval. False when this very file was added before. */
-    fun add(company: String, file: File, name: String, memberId: String?, source: String): Boolean {
+    fun add(company: String, file: File, name: String, memberId: String?, source: String, session: String? = null): Boolean {
         val hash = file.inputStream().use { input ->
             val d = java.security.MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(65_536)
@@ -92,11 +92,11 @@ class Inbox(private val db: Db, private val files: Files, private val reader: Re
             Books.lock(c, company)
             if (c.run("INSERT INTO _inbox (company_id, hash, name, at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING", company, hash, name, Auth.now()) == 0) return@tx false
             val values = suggest(c, company, text) + mapOf("source" to source, "file_hash" to hash, "member_id" to memberId, "status" to "review")
-            Books.write(c, company, "receipt", receipt, values, memberId, "server")
+            Books.write(c, company, "receipt", receipt, values, memberId, "server", session = session)
             Books.write(
                 c, company, "attachment", attachment,
                 mapOf("owner_table" to "receipt", "owner_id" to receipt, "name" to name, "mime" to mime(name), "size" to file.length(), "sha256" to hash, "date" to LocalDate.now().toString()),
-                memberId, "server",
+                memberId, "server", session = session,
             )
             log.info("Added receipt {}", name)
             true

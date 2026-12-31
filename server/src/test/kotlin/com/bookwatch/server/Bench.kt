@@ -147,6 +147,9 @@ abstract class Bench {
             return name
         }
 
+        /** Opens this server's database once more, as a newer version would when it starts. */
+        fun Server.reopen() = Db(postgres.getJdbcUrl("postgres", names[this]), "postgres", "")
+
         /** A fresh server with its own empty database. */
         fun start(fixedPort: Int? = null, backup: String? = null): Pair<Server, String> {
             val name = "t${count.incrementAndGet()}"

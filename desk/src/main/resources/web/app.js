@@ -99,7 +99,7 @@ export function money(c, cur = (company(S.company).currency || '$')) {
   const s = String(Math.abs(c)).padStart(3, '0');
   return (c < 0 ? '-' : '') + cur + s.slice(0, -2).replace(/\B(?=(\d{3})+$)/g, ',') + '.' + s.slice(-2);
 }
-const half = (v, by) => (by < 0 ? half(-v, -by) : v >= 0 ? Math.floor((v + by / 2) / by) : -Math.floor((-v + by / 2) / by));
+export const half = (v, by) => (by < 0 ? half(-v, -by) : v >= 0 ? Math.floor((v + by / 2) / by) : -Math.floor((-v + by / 2) / by));
 /** The same rounding as the server's, only to show amounts while typing; the server works them out again. */
 export function amount(l) { const b = half(l.qty * l.unit_price, 100000); return b + half(b * (l.markup_percent || 0), 100000); }
 export const hours = (s) => `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
@@ -153,6 +153,39 @@ function picker(f, row, set) {
   return [box, drop];
 }
 
+/**
+ * Offers matches under a text field while something is typed in it; what was typed may also just stay. [find] gives
+ * [label, run] for the words. With [all] everything is offered as soon as the field is entered. Arrow keys and Enter pick one.
+ */
+export function suggest(input, find, { all = false, width = 280 } = {}) {
+  let at = -1;
+  const drop = el('div.drop.picker.options.hints', { popover: 'manual', role: 'listbox' });
+  const close = () => { if (drop.matches(':popover-open')) drop.hidePopover(); removeEventListener('scroll', close, true); at = -1; };
+  const mark = () => [...drop.children].forEach((b, i) => b.classList.toggle('at', i === at));
+  const open = (typed = true) => {
+    const words = typed ? input.value.toLowerCase().split(/\s+/).filter(Boolean) : [], hits = words.length || all ? find(words) : [];
+    if (!hits.length) { close(); return; }
+    // The mouse button going down would take the cursor out of the field, which closes this before the click arrives.
+    drop.replaceChildren(...hits.map(([label, run]) => el('button', { type: 'button', role: 'option', textContent: label, onpointerdown: (e) => e.preventDefault(), onclick: () => { close(); run(); } })));
+    at = -1;
+    if (!drop.matches(':popover-open')) { drop.showPopover(); addEventListener('scroll', close, true); }
+    const r = input.getBoundingClientRect(), up = innerHeight - r.bottom < 200 && r.top > 200;
+    Object.assign(drop.style, { width: Math.min(Math.max(r.width, width), innerWidth - 16) + 'px', left: Math.max(8, Math.min(r.left, innerWidth - width - 16)) + 'px', top: up ? 'auto' : r.bottom + 2 + 'px', bottom: up ? innerHeight - r.top + 2 + 'px' : 'auto' });
+  };
+  input.setAttribute('autocomplete', 'off');
+  input.addEventListener('input', () => open());
+  if (all) { input.addEventListener('focus', () => open(false)); input.addEventListener('click', () => { if (!drop.matches(':popover-open')) open(false); }); }
+  input.addEventListener('blur', close);
+  input.addEventListener('keydown', (e) => {
+    if (!drop.matches(':popover-open')) return;
+    const n = drop.children.length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = at < 0 ? (e.key === 'ArrowDown' ? 0 : n - 1) : (at + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; mark(); }
+    else if (e.key === 'Enter' && at >= 0) { e.preventDefault(); e.stopPropagation(); drop.children[at].click(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+  });
+  return drop;
+}
+
 // ---- Forms. A field is { k: column, label, type, options, add }. Values go straight into the row object.
 const UNITS = { money: 2, price: 4, qty: 3, percent: 3, tenths: 1 };
 export function field(f, row, changed = () => {}) {
@@ -190,7 +223,13 @@ export function field(f, row, changed = () => {}) {
   } else if (f.type === 'whole') input = el('input', { inputMode: 'numeric', value: row[f.k] ?? '', oninput: () => { const v = input.value.trim(); input.setCustomValidity(/^\d*$/.test(v) ? '' : 'Not a whole number'); if (/^\d*$/.test(v)) set(v === '' ? (f.empty === undefined ? 0 : f.empty) : Number(v)); } });
   else input = el('input', { type: f.type || 'text', value: row[f.k] || '', oninput: () => set(input.value) });
   if (f.need) input.required = true;
-  if (f.bare) { input.setAttribute('aria-label', f.label); return input; }
+  // Words to choose from, while anything else can still be typed.
+  if (f.offer) {
+    const drop = suggest(input, (words) => { const l = f.offer(row).filter((x) => words.every((w) => x.toLowerCase().includes(w))); return l.length === 1 && l[0] === input.value.trim() ? [] : l.map((x) => [x, () => { input.value = x; set(x); }]); }, { all: true, width: 120 });
+    if (f.bare) { input.setAttribute('aria-label', f.label); return el('div', {}, input, drop); }
+    return el('div.f' + (f.wide ? '.wide' : ''), {}, el('label', {}, f.label, input), drop);
+  }
+  if (f.bare) { input.setAttribute('aria-label', f.label); if (f.hint) input.placeholder = f.hint; return input; }
   return el('label.f' + (f.wide ? '.wide' : ''), {}, f.label, input);
 }
 /** A field with [when] only shows while that is true for what is filled in; one with [after] starts over when that other field changes. */
@@ -301,7 +340,7 @@ export function table(id, data, cols, { open, filters = [], total, tools = [], a
     foot.replaceChildren(...(shown.length > 500 ? [el('tr', {}, el('td.dim', { colSpan: wide, textContent: `Showing 500 of ${shown.length}. Search or filter to see the rest.` }))] : []), ...(total && shown.length ? [el('tr', {}, el('td', { colSpan: wide - 1, textContent: `${shown.length} shown` }), el('td.num', { textContent: total(shown) }))] : []));
     head.replaceChildren(...(many ? [el('th.check', {}, el('input', { type: 'checkbox', 'aria-label': 'Select all', onclick: () => { const able = shown.filter(may), on = able.some((r) => !picked.has(key(r))); able.forEach((r) => (on ? picked.add(key(r)) : picked.delete(key(r)))); marks(); } }))] : []),
       ...cols.map((k, i) => el((k.num ? 'th.num' : 'th') + '.sort', { textContent: k.name + (s && s.i === i ? (s.desc ? ' ↓' : ' ↑') : ''), onclick: () => (s && s.i === i ? flip() : sortBy(i)) })));
-    sort.value = s ? s.i : ''; arrow.textContent = s?.desc ? '↓' : '↑'; arrow.title = s?.desc ? 'Descending' : 'Ascending';
+    sort.value = s ? s.i : ''; arrow.textContent = s?.desc ? '↓' : '↑'; arrow.hidden = !s; arrow.title = s?.desc ? 'Descending. Click for ascending' : 'Ascending. Click for descending'; arrow.setAttribute('aria-label', arrow.title);
     boxes.forEach((b) => b.fill());
     clear.hidden = !(v.q || v.from || v.to || Object.values(v.pick).some((x) => x.size));
     marks();
@@ -325,11 +364,11 @@ export function table(id, data, cols, { open, filters = [], total, tools = [], a
     return { box, fill };
   });
   const sort = el('select', { 'aria-label': 'Sort by', onchange: () => sortBy(Number(sort.value)) }, cols.map((c, i) => (c.name ? el('option', { value: i, textContent: 'Sort: ' + c.name }) : null)));
-  const arrow = el('button.plain', { type: 'button', 'aria-label': 'Turn the order around', onclick: flip });
+  const arrow = el('button', { type: 'button', onclick: flip });
   const find = el('input', { type: 'search', placeholder: 'Search', value: v.q, oninput: (e) => { v.q = e.target.value; draw(); } });
   const range = dated ? ['from', 'to'].map((k) => el('input', { type: 'date', title: k === 'from' ? 'From' : 'To', 'aria-label': k === 'from' ? 'From' : 'To', value: v[k], onchange: (e) => { v[k] = e.target.value; draw(); } })) : [];
   const clear = el('button.plain', { type: 'button', textContent: '✕ Clear', onclick: () => { Object.assign(v, { q: '', from: '', to: '', pick: {} }); find.value = ''; range.forEach((x) => { x.value = ''; }); draw(); } });
-  bar.append(find, ...(dated ? [el('span.range', {}, range[0], '–', range[1])] : []), ...boxes.map((b) => b.box), el('span.range', {}, sort, arrow), clear, ...tools);
+  bar.append(find, ...(dated ? [el('span.range', {}, range[0], '–', range[1])] : []), ...boxes.map((b) => b.box), el('span.sortbox', {}, sort, arrow), clear, ...tools);
   draw();
   return el('div.card', {}, title ? el('h2', { textContent: title }) : '', bar, picks, el('div.scroll', {}, el('table', {}, el('thead', {}, head), body, foot)));
 }

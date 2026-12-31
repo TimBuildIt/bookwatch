@@ -190,6 +190,7 @@ private fun LoginPage(c: Connection) = PlainPage(c.url.substringAfter("://")) { 
             FlowRow(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp)) {
                 BigButton("Use an invite") { asking = true }
                 if (me.value?.admin == true) BigButton("New company there", MaterialTheme.colorScheme.primary) { nav.open { NewCompany(c) } }
+                BigButton("Sign-ins") { nav.open { SignInsPage(c) } }
                 BigButton("Change password") { nav.open { PasswordPage(c) } }
                 BigButton("Sign out", MaterialTheme.colorScheme.error) { leaving = true }
             }
@@ -366,24 +367,24 @@ private fun YearsSection(c: Company) {
 
 /** Who changed what, newest first. It lives on the server; older changes are fetched when asked for. */
 @Composable
-private fun HistoryPage(company: String) = ListScreen("History") {
+private fun HistoryPage(company: String, signIn: SignIn? = null) = ListScreen(signIn?.let { "${it.person}, ${it.device}" } ?: "History") {
     val core = LocalCore.current; val co = LocalCompanies.current
     var list by remember { mutableStateOf<List<Happening>?>(null) }; var next by remember { mutableStateOf(0L) }; var busy by remember { mutableStateOf(true) }
     fun fetch(before: Long) {
         busy = true
         core.act({ r: Pair<List<Happening>, Long> -> list = list.orEmpty() + r.first; next = r.second; busy = false }) {
             try {
-                val r = core.sync.history(company, before) ?: throw BookException("This company isn't on a server.")
+                val r = core.sync.history(company, before, signIn?.id.orEmpty()) ?: throw BookException("This company isn't on a server.")
                 History.tell(r, co.sign(company), zone) to r.next
             } catch (e: Exception) { busy = false; throw e }
         }
     }
     LaunchedEffect(company) { fetch(0) }
     ListPage(
-        list, "history", "changes", { "${it.version}" }, { listOf(it.who, it.kind, it.title, it.action) + it.lines },
+        list, "history${signIn?.id.orEmpty()}", "changes", { "${it.version}" }, { listOf(it.who, it.device, it.kind, it.title, it.action) + it.lines },
         listOf(SortBy("Date", true, { h -> day(local(h.at).date.toString()) }) { it.version }, SortBy("Who", false, { it.who }) { it.who.lowercase() }),
         date = { local(it.at).date.toString() },
-        filters = listOf(FilterBy("Who") { PickerOption(it.who, it.who) }, FilterBy("Kind") { PickerOption(it.kind, it.kind) }, FilterBy("Change", false) { PickerOption(it.action, it.action) }),
+        filters = listOf(FilterBy("Who") { PickerOption(it.who, it.who) }, FilterBy("Sign-in") { PickerOption(it.session, if (it.device.isEmpty()) "Not written down" else "${it.who}, ${it.device}, since ${day(local(it.since).date.toString())}") }, FilterBy("Where", false) { h -> (if (h.web) "Web page" else "App").let { PickerOption(it, it) } }, FilterBy("Kind") { PickerOption(it.kind, it.kind) }, FilterBy("Change", false) { PickerOption(it.action, it.action) }),
         header = { _, _ ->
             item("more") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -397,10 +398,41 @@ private fun HistoryPage(company: String) = ListScreen("History") {
     ) { h ->
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
             Row { Text(h.title.ifBlank { h.kind }, Modifier.weight(1f), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold); Text(h.action, color = if (h.action == "deleted") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
-            Note("${h.kind} · ${h.who}${if (h.web) " on the web" else ""} · ${day(local(h.at).date.toString())}, ${clock(h.at)}")
+            Note("${h.kind} · ${h.who}${if (h.device.isNotEmpty()) ", ${h.device}" else if (h.web) " on the web" else ""} · ${day(local(h.at).date.toString())}, ${clock(h.at)}")
             h.lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
     }
+}
+
+/** Who is signed in on a server and who was: everyone for its owner, otherwise only this person's own. */
+@Composable
+private fun SignInsPage(c: Connection) = ListScreen("Sign-ins") {
+    val core = LocalCore.current; val co = LocalCompanies.current; val nav = LocalNav.current
+    var list by remember { mutableStateOf<List<SignIn>?>(null) }; var ending by remember { mutableStateOf<List<SignIn>>(emptyList()) }; var asking by remember { mutableStateOf<SignIn?>(null) }
+    val firms by load("_link") { x -> x.store.links().filter { it.connectionId == c.id && it.accessRules().view(Area.Admin) }.map { it.companyId } }
+    LaunchedEffect(c.id) { core.act({ r: List<SignIn> -> list = r }) { core.sync.signIns(c) } }
+    fun time(ms: Long) = "${day(local(ms).date.toString())}, ${clock(ms)}"
+    ListPage(
+        list, "signins", "sign-ins", { it.id }, { listOf(it.person, it.username, it.device, it.address, it.how) },
+        listOf(SortBy("Last used", true, { day(local(it.used).date.toString()) }) { it.used }, SortBy("Signed in", true, { day(local(it.since).date.toString()) }) { it.since }, SortBy("Person", false, { it.person }) { it.person.lowercase() }),
+        date = { local(it.used).date.toString() },
+        filters = listOf(FilterBy("Status", false) { s -> (if (s.ended == 0L) "Signed in" else "Ended").let { PickerOption(it, it) } }, FilterBy("Person") { PickerOption(it.userId, it.person) }, FilterBy("Where", false) { s -> (if (s.web) "Web page" else "App").let { PickerOption(it, it) } }, FilterBy("Device") { PickerOption(it.device, it.device) }),
+        selectable = true,
+        actions = { some, clear -> val able = some.filter { it.ended == 0L && !it.current }; TextButton({ ending = able; clear() }, enabled = able.isNotEmpty()) { Text("End") } },
+        onOpen = { s -> firms.orEmpty().let { f -> if (f.size == 1) nav.open { HistoryPage(f[0], s) } else if (f.size > 1) asking = s } },
+    ) { s ->
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Row { Text(s.person, Modifier.weight(1f), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold); Text(if (s.current) "This one" else if (s.ended == 0L) "Signed in" else "Ended", color = if (s.ended == 0L) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
+            Text(listOf(s.device, s.address).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+            Note("Signed in ${time(s.since)} · last used ${time(s.used)}")
+            if (s.ended != 0L) Note("${s.how.ifEmpty { "Ended" }} · ${time(s.ended)}")
+        }
+    }
+    if (ending.isNotEmpty()) ConfirmDeleteDialog(
+        ending.singleOrNull()?.let { "End the sign-in of ${it.person} on ${it.device}?" } ?: "End these ${ending.size} sign-ins?", "The device has to sign in again before it can send or get anything. What is already on a phone or computer stays there.",
+        { val ids = ending.map { it.id }; ending = emptyList(); core.act({ r: List<SignIn> -> list = r; core.say("Ended.") }) { core.sync.endSignIns(c, ids) } }, { ending = emptyList() }, "End",
+    )
+    asking?.let { s -> AlertDialog({ asking = null }, { TextButton({ asking = null }) { Text("Cancel") } }, title = { Text("Show what was changed in") }, text = { Column { firms.orEmpty().forEach { f -> TextButton({ asking = null; nav.open { HistoryPage(f, s) } }) { Text(co.name(f)) } } } }) }
 }
 
 private fun roleName(a: String) = Role.entries.firstOrNull { it.access.split(',').toSet() == a.split(',').toSet() }?.label ?: "Custom"

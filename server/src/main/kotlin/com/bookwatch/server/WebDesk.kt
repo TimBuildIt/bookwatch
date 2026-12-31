@@ -45,7 +45,7 @@ class WebDesk(private val user: User, private val auth: Auth, private val db: Db
         override suspend fun write(id: String, bytes: ByteArray) = Unit
         override suspend fun remove(id: String) = Unit
     }
-    override val sync = Sync(store, http, "desk-${user.id}", { token }, noFiles)
+    override val sync = Sync(store, http, "desk-${user.id}", { token }, noFiles) { by }
     private var looked = 0L
     private val waitUntil = HashMap<String, Long>()
 

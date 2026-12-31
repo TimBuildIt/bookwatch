@@ -7,6 +7,8 @@ import com.bookwatch.shared.schema.Asset
 import com.bookwatch.shared.domain.about
 import com.bookwatch.shared.domain.Vehicles
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
@@ -202,11 +204,14 @@ private fun DocEditor(d: Document, first: List<Line>, start: Boolean) {
     fun then(run: () -> Unit) = core.act({ _: Unit -> run() }) { form.flush() }
     var using by remember { mutableStateOf<Long?>(null) }
     var menu by remember { mutableStateOf(false) }
-    val paper: suspend () -> ByteArray = {
+    val order = d.type == DocType.WORK_ORDER
+    // A work order goes to the customer with prices, or to the job without them.
+    suspend fun paper(priced: Boolean): ByteArray {
+        val shown = if (order && priced) core.billing.printed(core.store.get(Tables.document, d.id) ?: d, core.periods) else lines.toList()
         val firm = core.store.get(Tables.company, c)!!
         val logo = firm.logoId?.let { runCatching { core.sync.open(c, it) }.getOrNull() }?.let { Reader.decode(it, 600) }
-        val cars = (lines.map { it.assetId } + d.assetId).filterNotNull().distinct().mapNotNull { core.store.get(Tables.asset, it) }.associateBy { it.id }
-        Paper(firm, d, lines.toList(), cars, core.store.get(Tables.party, d.partyId), core.documents.paidCents(d), logo, if (d.type == DocType.WORK_ORDER) core.documents.tasks(d.id) else core.documents.tasksOf(lines)).bytes()
+        val cars = (shown.map { it.assetId } + d.assetId).filterNotNull().distinct().mapNotNull { core.store.get(Tables.asset, it) }.associateBy { it.id }
+        return Paper(firm, d, shown, cars, core.store.get(Tables.party, d.partyId), core.documents.paidCents(d), logo, if (d.type == DocType.WORK_ORDER) core.documents.tasks(d.id) else core.documents.tasksOf(lines), priced).bytes()
     }
     val label = if (d.isCreditNote) "Credit note" else kind.label; val name = "$label ${d.number}"
     FormPage(
@@ -218,8 +223,10 @@ private fun DocEditor(d: Document, first: List<Line>, start: Boolean) {
                 IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                 DropdownMenu(menu, { menu = false }) {
                     fun act(run: () -> Unit) { menu = false; then(run) }
-                    DropdownMenuItem({ Text("Send as PDF") }, { act { core.act({ b: ByteArray -> context.startActivity(core.reader.openWith("$name.pdf", "application/pdf", b, true)) }, paper) } })
-                    DropdownMenuItem({ Text("Print") }, { act { core.act({ b: ByteArray -> Paper.print(context, name, b) }, paper) } })
+                    (if (!order) listOf(true to "") else if (prices) listOf(true to " with prices", false to " without prices") else listOf(false to "")).forEach { (priced, how) ->
+                        DropdownMenuItem({ Text("Send as PDF$how") }, { act { core.act({ b: ByteArray -> context.startActivity(core.reader.openWith("$name.pdf", "application/pdf", b, true)) }) { paper(priced) } } })
+                        DropdownMenuItem({ Text("Print$how") }, { act { core.act({ b: ByteArray -> Paper.print(context, name, b) }) { paper(priced) } } })
+                    }
                     kind.next.filter { rules.edit(areaOf(it)) && !d.isCreditNote }.forEach { type ->
                         DropdownMenuItem({ Text("Make ${DocKind.of(type).label.lowercase()}") }, {
                             act {
@@ -419,7 +426,7 @@ private fun Lines(form: Form, d: Document, lines: SnapshotStateList<Line>, k: Ch
 private fun LineRow(form: Form, l: Line, d: Document, lines: SnapshotStateList<Line>, k: Choices, edit: Boolean, prices: Boolean, fixed: Set<String>, tasks: List<Task>) {
     val nav = LocalNav.current; val co = LocalCompanies.current; val c = d.companyId
             ListRow(
-                l.description.ifBlank { "Line ${lines.indexOf(l) + 1}" }, listOfNotNull(l.date?.let(::day), "${formatQty(l.qty)} ${l.unit}".trim() + if (prices) " × ${formatPrice(l.unitPrice, co.sign(c))}" else "", l.markupPercent.takeIf { it != 0L && prices }?.let { "+ ${formatPercent(it)}" }, l.about(k.was(Tables.asset, l.assetId)).takeIf { it.isNotEmpty() }).joinToString(" · "),
+                l.description.ifBlank { "Line ${lines.indexOf(l) + 1}" }, listOfNotNull(l.date?.let(::day), "${formatQty(l.qty)} ${l.unit}".trim() + if (prices) " × ${formatPrice(l.unitPrice, co.sign(c))}" else "", l.markupPercent.takeIf { it != 0L && prices }?.let { "+ ${formatPercent(it)}" }, l.about(k.was(Tables.asset, l.assetId)).takeIf { it.isNotEmpty() }, l.note.ifBlank { null }).joinToString(" · "),
                 if (prices) co.cash(c, l.amountCents) else "", if (prices && l.taxable && d.taxPercent != 0L) "taxed" else "",
                 modifier = if (edit) Modifier.clickable {
                     val copy = Tables.line.new(c) { values.putAll(l.values) }
@@ -442,19 +449,27 @@ private fun Sums(d: Document, lines: List<Line>) {
 private fun LinePage(l: Line, d: Document, k: Choices, prices: Boolean, hours: Boolean, onRemove: (() -> Unit)?, tasks: List<Task> = emptyList(), onDone: (Line) -> Unit) {
     val nav = LocalNav.current; val co = LocalCompanies.current; val form = rememberForm(); val buying = !DocKind.of(d.type).sales
     FormPage(if (onRemove == null) "New line" else "Line", form, keep = true, ready = l.description.isNotBlank().also { form.changes }, onSave = { onDone(l.recalculate()); nav.back() }, onDelete = onRemove?.let { { it(); nav.back() } }, deleteText = if (hours) "Its hours stay and can be invoiced later." else "The line is removed from this document.") {
-        if (!hours && k.items.isNotEmpty()) form.Pick("Item from inventory", k.itemOptions, l::itemId, none = "Not from inventory", was = k.was(Tables.item, l.itemId), onChange = { id ->
-            k.items.firstOrNull { it.id == id }?.let { i ->
+        fun use(id: String?) { k.items.firstOrNull { it.id == id }?.let { i ->
                 l.kind = LineKind.ITEM; l.description = listOf(i.name, i.size).filter { it.isNotBlank() }.joinToString(", "); l.unit = i.unit; l.unitCost = i.costPrice; l.partNumber = i.partNumber
                 l.unitPrice = if (buying || i.markupPercent != 0L) i.costPrice else i.sellPrice; l.markupPercent = if (buying) 0 else i.markupPercent; l.taxable = i.taxable && k.taxRate(d.taxRateId)?.taxMaterials == true
-            }
-        })
+        } }
+        if (!hours && k.items.isNotEmpty()) form.Pick("Item from inventory", k.itemOptions, l::itemId, none = "Not from inventory", was = k.was(Tables.item, l.itemId), onChange = ::use)
         // Not every state taxes labor the same as materials, so it matters which of the two this is.
         if (!hours && l.itemId == null && !buying && l.kind in listOf(LineKind.OTHER, LineKind.LABOR, LineKind.ITEM)) form.Choice("Kind", listOf(LineKind.OTHER to "Material or other", LineKind.LABOR to "Labor"), androidx.compose.runtime.remember(l) {
             object { var v: String get() = if (l.kind == LineKind.LABOR) LineKind.LABOR else LineKind.OTHER; set(x) { l.kind = x; if (x == LineKind.LABOR && l.unit.isBlank()) l.unit = "hr"; k.taxRate(d.taxRateId).let { l.taxable = it != null && if (x == LineKind.LABOR) it.taxLabor else it.taxMaterials } } }
         }::v)
-        form.Text("Description", l::description, lines = 2)
+        form.Text("Item", l::description, lines = 2)
+        // What is in the inventory is offered while typing.
+        val words = l.description.lowercase().split(' ', '\n').filter { it.isNotBlank() }
+        if (!hours && l.itemId == null && l.kind != LineKind.LABOR && words.isNotEmpty()) k.itemOptions.filter { o -> words.all { it in o.label.lowercase() } }.take(5).forEach { o ->
+            Text(o.label, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest).clickable { l.itemId = o.id; use(o.id); form.touched() }.padding(horizontal = 14.dp, vertical = 11.dp)); HorizontalDivider()
+        }
+        form.Text("Note", l::note, lines = 1)
         if (tasks.isNotEmpty()) form.Pick("Group", tasks.map { PickerOption(it.id, it.name) }, l::taskId, none = "No group", was = k.was(Tables.task, l.taskId))
         Side { form.Number("Quantity", 3, { l.qty }, { l.qty = it ?: 0 }, Modifier.weight(1f), enabled = !hours, zero = true); form.Text("Unit", l::unit, Modifier.weight(1f), caps = androidx.compose.ui.text.input.KeyboardCapitalization.None) }
+        // The usual units and the ones used before; anything else can be typed.
+        val units = k.units.filter { it.contains(l.unit.trim(), true) }
+        if (!hours && l.unit !in units) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) { units.forEach { u -> TextButton({ l.unit = u; form.touched() }) { Text(u) } } }
         if (prices) {
             Side { form.Number("Price each", 4, l::unitPrice, Modifier.weight(1f), minus = true); if (!buying) form.Number("Markup, %", 3, l::markupPercent, Modifier.weight(1f)) }
             if (!buying) form.Number("What it costs us, each", 4, l::unitCost)

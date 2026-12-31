@@ -173,6 +173,7 @@ Every list of items (clients, rates, invoices, entries, …) follows the same la
 On the web page (desktop) every list has its search, filter and Sort boxes in a row at the top, showing only what makes sense for that list, and a checkbox on each row for selecting several (Shift-click picks everything in between). A bar then shows the count, Select all and the list's actions. The rules below are for the phone; the filters, sorting and actions are the same on both.
 
 - **Search and filters:** pulling the list down at its top reveals a search bar with filter/sort chips under it. The chips are styled like the calendar (Records) page's: date range, Sort, Company and multi-select chips such as Client, Project, Task and Status, with an X to clear. Each list uses the chips that make sense for it. A filter menu that lists things to pick from (clients, projects, tasks, …) has its own search box at the top; short fixed lists like Status don't. Filter menus only offer options that occur in the items being filtered (e.g. with a date range picked on the calendar, only the clients with entries in that range), narrowed by the filters before them; anything already picked stays listed so it can be unpicked. A chip row that is wider than the screen scrolls sideways; swiping a chip sideways steps through its choices only while its row fits on screen. Chips have no side arrows. The Sort chip shows the sort type and an up/down arrow: tapping the arrow flips ascending/descending, tapping the rest of the chip picks the sort type (each type starts in its usual direction, e.g. Date newest first, Name A–Z).
+- **Web page:** the Sort box has the up/down arrow inside it and no arrow for opening. The bar for selected rows floats at the bottom of the window, so selecting never moves the list.
 - **Exceptions:** Home has no search bar. On the calendar tab the search bar would sit above the calendar, so a search icon beside the Sort chip opens it instead.
 - **Selection:** a long press starts selecting. Then tapping the left side of a row picks or unpicks that row, and the right side picks every row from the last one tapped to this one. A bar at the top shows the count, Select all and the list's actions. When time entries are selected, that bar also has an Invoice button.
 - **Adding:** the square + button at the bottom right (FAB). It wears the Santa hat at Christmas.
@@ -221,6 +222,7 @@ Everything above is the general direction. This part says what BookWatch is. **W
 - **Vehicles can belong to a customer** (`Asset.partyId`; empty means ours). Vehicle, PO number and meter are set on a document, and on a line only where it differs from the document.
 - **People** are customers and suppliers in one list. The two boxes start off and get ticked by the first sale or purchase (`People.role`).
 - **A document's page** (web and desktop) has its lines on the left and the amounts and details in a bar on the right when there is room, otherwise the details and amounts on top. A button switches by hand, remembered for wide and narrow windows apart.
+- **The lines of a document** look like a sheet on the web page: low rows, thin vertical lines, no boxes. Item (`description`) offers inventory items while typing, `note` is printed under it, and Enter adds a line below. Order: Qty, Unit, Price each, Markup, Taxed, Amount.
 - **Lists and pickers show a work order by its title and customer**, with the number last (`Document.label`).
 
 - **Sales tax** is a rate plus what it applies to (materials, labor, purchases charged on, mileage), because states differ. The rate comes from the customer, otherwise the company. `Documents.taxed` decides for each line, and a person can overrule it.
@@ -234,7 +236,8 @@ Everything above is the general direction. This part says what BookWatch is. **W
   - Test both settings, a switch between them, and an older app that doesn't send the unit.
   - The unit of an inventory item or a document line ("ea", "sheet", "ft") is typed by a person and stays as typed.
 - **Closed years** (`ClosedYears.kt`) can't be changed until someone in charge unlocks them. What belongs to a later year still works: paying an old invoice, invoicing old hours, ticking off a bank line. A new table with money, time or stock in it needs a line there.
-- **History** comes from the server's `_log`, which records every change to a company's records. Anything that writes to the server's tables must go through `Books.write`, or the change is missing from it.
+- **History** comes from the server's `_log`, which records every change to a company's records. Anything that writes to the server's tables must go through `Books.write`, or the change is missing from it. Pass the sign-in (`Seat.session`) along, so the history can say which device or browser it was.
+- **Sign-ins** are rows in the server's `_session` and are kept after they end, because the history points at them. `_token` only has the ones that work. The web page's own copy of the books has a token without a session, and nothing that ends sign-ins may remove it.
 
 ## Planned, not built yet
 

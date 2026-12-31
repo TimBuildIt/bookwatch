@@ -20,16 +20,18 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 
-/** Asks for changes older than [before] (0: the latest), newest first. */
-@Serializable data class HistoryRequest(val before: Long = 0, val limit: Int = 500)
+/** Asks for changes older than [before] (0: the latest), newest first, all of them or those made in one sign-in. */
+@Serializable data class HistoryRequest(val before: Long = 0, val limit: Int = 500, val session: String = "")
 
 /** [changes] has a column's old and new value, or only the new one when the record was just made. [names] are the ids in it that have a name. */
-@Serializable data class HistoryEntry(val version: Long, val at: Long, val member: String?, val web: Boolean, val table: String, val id: String, val row: JsonObject, val changes: JsonObject)
+@Serializable data class HistoryEntry(val version: Long, val at: Long, val member: String?, val web: Boolean, val table: String, val id: String, val row: JsonObject, val changes: JsonObject, val session: String = "")
+/** The device someone signed in on, and when. */
+@Serializable data class SignInName(val device: String, val since: Long)
 /** [next] is what to ask for as "before" to get older ones, 0 when there are none. */
-@Serializable data class HistoryResponse(val entries: List<HistoryEntry>, val names: Map<String, String> = emptyMap(), val next: Long = 0)
+@Serializable data class HistoryResponse(val entries: List<HistoryEntry>, val names: Map<String, String> = emptyMap(), val next: Long = 0, val sessions: Map<String, SignInName> = emptyMap())
 
-/** One change in words. */
-class Happening(val version: Long, val at: Long, val who: String, val web: Boolean, val table: String, val kind: String, val title: String, val action: String, val lines: List<String>)
+/** One change in words. [session] and [device] are empty for changes from before sign-ins were written down. */
+class Happening(val version: Long, val at: Long, val who: String, val web: Boolean, val table: String, val kind: String, val title: String, val action: String, val lines: List<String>, val session: String = "", val device: String = "", val since: Long = 0)
 
 /** Turns the server's log into something a person can read; the app and the web page show the same. */
 object History {
@@ -122,6 +124,6 @@ object History {
         if (action == "changed" && lines.isEmpty()) return@mapNotNull null
         val kind = if (e.table == "document") (row["type"] as? String)?.let { DocKind.of(it).label } ?: "Document" else KINDS[e.table] ?: e.table
         val title = title(e.table, row) { id -> answer.names[id] } + if (e.table == "time_entry") ", ${local(row["start_at"] as? Long ?: 0).date}" else ""
-        Happening(e.version, e.at, e.member?.let { answer.names[it] ?: "?" } ?: "The server", e.web, e.table, kind, title, action, lines)
+        Happening(e.version, e.at, e.member?.let { answer.names[it] ?: "?" } ?: "The server", e.web, e.table, kind, title, action, lines, e.session, answer.sessions[e.session]?.device.orEmpty(), answer.sessions[e.session]?.since ?: 0)
     }
 }
