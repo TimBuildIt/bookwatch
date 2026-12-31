@@ -347,6 +347,14 @@ async function lineTable(d, lines, k, touch, edit, timeLines = {}, tasks = [], {
     list.forEach((l) => { lines.splice(lines.indexOf(l), 1); picked.delete(l.id); });
     changed();
   }
+  /** Deletes groups. What is still in them stays, in no group. [gone] are picked rows that aren't lines and go too. */
+  async function drop(groups, gone = []) {
+    lines.forEach((l) => { if (groups.some((t) => t.id === l.task_id)) l.task_id = null; });
+    groups.forEach((t) => picked.delete(t.id)); changed();
+    // One that came along from a work order only disappears here.
+    const own = groups.filter((t) => t.document_id === d.id);
+    if (onExtras && (own.length || gone.length)) await onExtras(gone, 'delete', undefined, true, own);
+  }
   /** One place up or down among the lines of the same task. */
   function move(list, by) {
     const groups = new Map(); lines.forEach((l) => { const t = taskOf(l); if (!groups.has(t)) groups.set(t, []); groups.get(t).push(l); });
@@ -362,7 +370,7 @@ async function lineTable(d, lines, k, touch, edit, timeLines = {}, tasks = [], {
   const moveTo = async (task) => { const some = extras.filter((x) => picked.has(x.id)), list = lines.filter((l) => picked.has(l.id)); if (list.length) await toTask(list, task); if (some.length) await onExtras(some, 'move', task === '-' ? null : task); };
   function toggle(l, shift, shown) {
     const on = !picked.has(l.id), a = shift && last ? shown.findIndex((x) => x.id === last) : -1, b = shown.indexOf(l);
-    (a < 0 ? [l] : shown.slice(Math.min(a, b), Math.max(a, b) + 1)).forEach((x) => (on ? picked.add(x.id) : picked.delete(x.id)));
+    (a < 0 ? [l] : shown.slice(Math.min(a, b), Math.max(a, b) + 1)).forEach((x) => { if (on) picked.add(x.id); else { picked.delete(x.id); picked.delete(taskOf(x)); } });
     last = l.id; marks();
   }
   const pickAll = (some) => { const on = some.some((l) => !picked.has(l.id)); some.forEach((l) => (on ? picked.add(l.id) : picked.delete(l.id))); marks(); };
@@ -397,14 +405,16 @@ async function lineTable(d, lines, k, touch, edit, timeLines = {}, tasks = [], {
   function draw() {
     // The lines of a task belong together, and those in none come first.
     if (tasks.length) { const at = (l) => tasks.findIndex((t) => t.id === l.task_id); lines.sort((a, b) => at(a) - at(b)); }
-    [...picked].forEach((id) => { if (!lines.some((l) => l.id === id) && !extras.some((x) => x.id === id)) picked.delete(id); });
+    [...picked].forEach((id) => { if (!lines.some((l) => l.id === id) && !extras.some((x) => x.id === id) && !known(id)) picked.delete(id); });
     parts.forEach((p) => p.draw()); marks(); sums();
   }
   /** The table with what can be done with its lines. */
   const part = () => {
     const mine = () => [...lines, ...extras];
     const body = el('tbody'), top = el('tr'), picks = el('div.tools.picked'), tools = el('div.tools', { style: 'margin:10px 0 0' });
-    top.some_ = mine;
+    // Every row that can be picked, with the groups among them.
+    const heads = () => tasks.filter((t) => t.document_id === d.id || mine().some((l) => l.task_id === t.id)), all = () => [...heads(), ...mine()];
+    top.some_ = all;
     const row = (l, shown, inside, cut) => {
       const under = sub(l, inside), total = el('td.num', { textContent: prices ? cash(d, amount(l)) : '' });
       const cell = (f) => (edit && !(timeLines[l.id] && f.k === 'qty') ? el('td.edit', {}, field({ ...f, bare: true }, l, () => { total.textContent = cash(d, amount(l)); touch(); sums(); })) : el(f.type ? 'td.num' : 'td', { textContent: f.type ? decimal(l[f.k] || 0, { qty: 3, price: 4, percent: 3 }[f.type]) : l[f.k] }));
@@ -424,10 +434,10 @@ async function lineTable(d, lines, k, touch, edit, timeLines = {}, tasks = [], {
         if (grouped && t) {
           if (!inside.length && (!edit || t.document_id !== d.id)) return;
           const open = !shut.has(foldKey(d, g)), name = t.name;
-          const headRow = el('tr.group', {}, edit ? el('td.lead', {}, tick(inside, `Select everything in ${name}`)) : null,
+          const headRow = el('tr.group', {}, edit ? el('td.lead', {}, tick([t, ...inside], `Select ${name} and everything in it`), small('✕', `Delete the group ${name}`, async () => { if (!inside.length || confirm(`Delete the group “${name}”? What is in it stays.`)) await drop([t]); })) : null,
             el('td', { colSpan: cells - (edit ? 1 : 0) }, el('div.fold-row', {}, arrow(open, name, () => { if (open) shut.add(foldKey(d, g)); else shut.delete(foldKey(d, g)); draw(); }), el('b', { textContent: name }), t.done ? tag('done', 'Finished') : null, el('span.dim', { textContent: [t.worked ? hours(t.worked) : plural(inside.length, 'line'), prices ? cash(d, inside.reduce((s, l) => s + (l.kind_ ? l.cents || 0 : amount(l)), 0)) : ''].filter(Boolean).join(' · ') }),
               edit ? [small('+', `Add a line to ${name}`, () => add({}, null, g)), c ? small(pasteSign(), `Paste into ${name}`, () => paste(null, g)) : null, t.actions] : null)));
-          headRow.some_ = () => mine().filter((l) => taskOf(l) === g);
+          headRow.some_ = () => [t, ...mine().filter((l) => taskOf(l) === g)];
           rows_.push(headRow);
           if (!open) return;
         }
@@ -435,7 +445,7 @@ async function lineTable(d, lines, k, touch, edit, timeLines = {}, tasks = [], {
       });
       body.replaceChildren(...rows_);
       if (!shown.length && !rows_.length) body.append(el('tr', {}, el('td.dim', { colSpan: cells, textContent: 'No lines yet.' })));
-      top.replaceChildren(...[...(edit ? [el('th.lead', {}, tick(shown, 'Select all lines'), small('+', 'Add a line at the top', () => { const n = blank({ task_id: taskOf(lines[0] || {}) }); lines.unshift(n); changed(); document.getElementById('l' + n.id)?.querySelector('[aria-label=Description]')?.focus(); }))] : []),
+      top.replaceChildren(...[...(edit ? [el('th.lead', {}, tick(all(), 'Select everything'), small('+', 'Add a line at the top', () => { const n = blank({ task_id: taskOf(lines[0] || {}) }); lines.unshift(n); changed(); document.getElementById('l' + n.id)?.querySelector('[aria-label=Description]')?.focus(); }))] : []),
         ...[...(dated ? ['Date'] : []), 'Description', 'Quantity', 'Unit', ...(prices ? ['Price each', ...(buying ? [] : ['Markup %']), 'Taxed', 'Amount'] : [])].map((h) => el(h === 'Amount' ? 'th.num' : 'th', { textContent: h }))]);
       if (edit) tools.replaceChildren(...[btn('', '+ Line', () => add({}, null)), buying ? null : btn('', '+ Labor', () => add({ kind: 'labor', description: 'Labor', unit: 'hr' }, null)), item, newTask ? btn('', '+ Group', async () => { const r = await dialog('New group', [{ k: 'name', label: 'Name, like Electrical', need: true, wide: true }], {}, { save: async (x) => x, label: 'Add' }); if (r) { newTask(r.name); changed(); } }) : null,
         c ? btn('warm', `Paste ${plural(c.lines.length, 'line')}`, () => paste(null)) : null, c ? btn('plain', c.cut ? 'Don’t move them' : 'Forget the copy', () => { setClip(null); draw(); }) : null,
@@ -446,14 +456,14 @@ async function lineTable(d, lines, k, touch, edit, timeLines = {}, tasks = [], {
       const sell = i.markup_percent ? i.cost_price : i.sell_price;
       add({ kind: 'item', item_id: i.id, description: [i.name, i.size].filter(Boolean).join(', '), unit: i.unit, unit_price: buying ? i.cost_price : sell, markup_percent: buying ? 0 : i.markup_percent, unit_cost: i.cost_price, part_number: i.part_number, taxable: i.taxable ? rule('item') : 0 }, null);
     } }, el('option', { value: '', textContent: '+ Item from inventory' }), k.items.map((i) => el('option', { value: i.id, textContent: [i.name, i.size, i.part_number].filter(Boolean).join(' · ') }))) : null;
-    const chosen = () => lines.filter((l) => picked.has(l.id)), others = () => extras.filter((x) => picked.has(x.id));
-    const wipe = async () => { const l = chosen(), x = others(), n = l.length + x.length; if (n > 1 && !confirm(`Delete these ${n}?`)) return; if (l.length) remove(l); if (x.length) await onExtras(x, 'delete', undefined, n > 1); };
+    const chosen = () => lines.filter((l) => picked.has(l.id)), others = () => extras.filter((x) => picked.has(x.id)), sets = () => tasks.filter((t) => picked.has(t.id));
+    const wipe = async () => { const l = chosen(), x = others(), g = sets(), n = l.length + x.length; if (!confirm(g.length ? `Delete ${g.length === 1 ? `the group “${g[0].name}”` : plural(g.length, 'group')}${n ? ` and ${plural(n, 'selected row')}` : ''}?` : n === 1 ? 'Delete this?' : `Delete these ${n}?`)) return; if (l.length) remove(l); if (g.length) await drop(g, x); else if (x.length) await onExtras(x, 'delete', undefined, true); };
     const bar = () => {
-      const list = chosen(), some = others(), n = list.length + some.length; picks.hidden = !n; if (!n) { picks.replaceChildren(); return; }
+      const list = chosen(), some = others(), g = sets().length, n = list.length + some.length; picks.hidden = !n && !g; if (!n && !g) { picks.replaceChildren(); return; }
       const hold = { to: null }, does = (cls, label, run) => (list.length ? btn(cls, label, () => run(chosen())) : '');
-      picks.replaceChildren(el('b', { textContent: `${n} selected` }), does('plain', 'Cut', (l) => copy(l, true)), does('plain', 'Copy', (l) => copy(l, false)), clipboard() ? does('plain', 'Paste below', (l) => paste(l.at(-1))) : '',
+      picks.replaceChildren(el('b', { textContent: [g ? plural(g, 'group') : '', n || !g ? (g ? plural(n, 'row') : n) : ''].filter(Boolean).join(', ') + ' selected' }), does('plain', 'Cut', (l) => copy(l, true)), does('plain', 'Copy', (l) => copy(l, false)), clipboard() ? does('plain', 'Paste below', (l) => paste(l.at(-1))) : '',
         does('plain', 'Duplicate', (l) => { l.forEach((x) => { const { updated_at, created_at, ...y } = x; insert([{ ...y, id: uuid(), source_line_id: null, source_txn_id: null }], x); }); changed(); }),
-        newTask || tasks.length ? el('div.in-bar', {}, field({ k: 'to', label: 'Move to group', none: 'Move to group…', type: 'pick', bare: true, options: () => [...tasks.map((t) => [t.id, t.name]), ['-', 'No group']], add: newTask ? async (typed) => { const name = typed || (await dialog('New group', [{ k: 'name', label: 'Name, like Electrical', need: true, wide: true }], {}, { save: async (x) => x, label: 'Add' }))?.name; return name ? newTask(name) : null; } : undefined }, hold, () => { if (hold.to) moveTo(hold.to).catch((e) => say(e.message)); })) : '',
+        n && (newTask || tasks.length) ? el('div.in-bar', {}, field({ k: 'to', label: 'Move to group', none: 'Move to group…', type: 'pick', bare: true, options: () => [...tasks.map((t) => [t.id, t.name]), ['-', 'No group']], add: newTask ? async (typed) => { const name = typed || (await dialog('New group', [{ k: 'name', label: 'Name, like Electrical', need: true, wide: true }], {}, { save: async (x) => x, label: 'Add' }))?.name; return name ? newTask(name) : null; } : undefined }, hold, () => { if (hold.to) moveTo(hold.to).catch((e) => say(e.message)); })) : '',
         does('plain', '↑', (l) => move(l, -1)), does('plain', '↓', (l) => move(l, 1)), prices && list.length ? does('plain', list.every((l) => l.taxable) ? 'Not taxed' : 'Taxed', (l) => { const on = l.every((x) => x.taxable) ? 0 : 1; l.forEach((x) => { x.taxable = on; }); changed(); }) : '',
         btn('danger', 'Delete', wipe), btn('plain', 'Cancel', () => { picked.clear(); marks(); }));
     };
@@ -573,11 +583,12 @@ pages.doc = async (id) => {
   const extras = !order ? [] : [
     ...full.expenses.map((x) => ({ id: x.id, kind_: 'txn', kind: 'Purchase', task_id: x.task_id, date: x.date, text: [parties[x.party_id]?.name, x.memo].filter(Boolean).join(', '), about: x.billable ? '' : 'not charged on', qty: '', unit: '', each: '', cents: spent(x), fixed: !pay, open: () => editTxn(x) })),
     ...full.time.map((e) => { const w = full.worth[e.id] || {}, h = (w.seconds || 0) / 3600; return { id: e.id, kind_: 'time_entry', kind: 'Time', task_id: e.task_id, date: isoDay(new Date(e.start_at)), text: [people[e.member_id]?.name, e.note].filter(Boolean).join(', '), about: [`${clock(e.start_at)} – ${e.end_at ? clock(e.end_at) : 'now'}`, e.invoice_id ? 'invoiced' : e.billable === 0 ? 'not charged' : ''].filter(Boolean).join(' · '), qty: h.toFixed(2), unit: 'hr', each: prices && h >= 0.01 && w.cents ? cash(d, Math.round(w.cents / h)) : '', cents: w.cents ?? null, fixed: !can('time', 'own', c) || !!e.invoice_id, open: () => editTime(e) }; })];
-  const onExtras = async (some, what, task, asked) => {
+  const onExtras = async (some, what, task, asked, groups = []) => {
     if (what === 'delete') {
       if (!asked && !confirm(some.length === 1 ? 'Delete this?' : `Delete these ${some.length}?`)) return;
       await flush();
       for (const table_ of ['txn', 'time_entry']) { const ids = some.filter((x) => x.kind_ === table_).map((x) => x.id); if (ids.length) { const r = await change('deleteAll', { table: table_, ids }); if (r.problems.length) say(r.problems.join(' ')); } }
+      for (const t of groups) await change('delete', { table: 'task', id: t.id });
     } else { await flush(); await change('toTask', { document: d.id, task, time: some.filter((x) => x.kind_ === 'time_entry').map((x) => x.id), txns: some.filter((x) => x.kind_ === 'txn').map((x) => x.id) }); }
     render();
   };

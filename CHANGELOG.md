@@ -4,7 +4,7 @@
 
 - Work orders can be sorted into groups, such as Electrical and Mechanical. Time, materials and purchases stand in one list, and each group can be folded, and shows its hours and what it comes to. Quotes and invoices can have groups too
 - An invoice made from a work order with groups lists them one by one with their totals, also when printed
-- A group can have its own hourly rate, and can be marked as finished
+- A group can have its own hourly rate, and can be marked as finished. Deleting a group keeps what is in it, unless that is selected too
 - Time always goes on a work order now. The customer and project come from the work order. Older time without one stays as it is and can still be changed
 - A new work order or group can be started right from the menu while punching in: type its name and press the plus
 - On the web page, long menus have a search box with a plus to add something new. The blue plus buttons beside them are gone

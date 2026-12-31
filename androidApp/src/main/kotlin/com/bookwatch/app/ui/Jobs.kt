@@ -42,6 +42,7 @@ import com.bookwatch.app.Reader
 import com.bookwatch.app.ui.kit.BigButton
 import com.bookwatch.app.ui.kit.Check
 import com.bookwatch.app.ui.kit.Choice
+import com.bookwatch.app.ui.kit.ConfirmDeleteDialog
 import com.bookwatch.app.ui.kit.Day
 import com.bookwatch.app.ui.kit.FilesSection
 import com.bookwatch.app.ui.kit.FilterBy
@@ -367,6 +368,15 @@ private fun DocFields(form: Form, d: Document, lines: List<Line>, k: Choices, pr
 @Composable
 private fun Lines(form: Form, d: Document, lines: SnapshotStateList<Line>, k: Choices, edit: Boolean, prices: Boolean, fixed: Set<String>, tasks: List<Task> = emptyList(), extras: List<Extra2> = emptyList(), onTask: ((Task?) -> Unit)? = null, onPunch: ((Task) -> Unit)? = null) {
     var shut by remember { mutableStateOf(emptySet<String>()) }
+    var dropping by remember { mutableStateOf<Task?>(null) }; val core = LocalCore.current
+    dropping?.let { t ->
+        ConfirmDeleteDialog("Delete the group “${t.name}”?", "What is in it stays, in no group.", {
+            dropping = null
+            lines.filter { it.taskId == t.id }.forEach { it.taskId = null }; form.touched()
+            // One that came along from a work order only disappears here.
+            if (t.documentId == d.id) core.act { form.flush(); core.store.delete(t) }
+        }, { dropping = null })
+    }
     val nav = LocalNav.current; val co = LocalCompanies.current; val c = d.companyId
     form.changes
     Section("Lines", action = {
@@ -394,6 +404,7 @@ private fun Lines(form: Form, d: Document, lines: SnapshotStateList<Line>, k: Ch
                         DropdownMenuItem({ Text("Add line") }, { menu = false; nav.open { LinePage(Tables.line.new(c) { taskId = t.id; taxable = k.taxRate(d.taxRateId)?.taxMaterials == true }, d, k, prices, false, null, tasks) { lines += it; form.touched() } } })
                         if (onPunch != null && !t.done) DropdownMenuItem({ Text("Punch in") }, { menu = false; onPunch(t) })
                         if (onTask != null && own) DropdownMenuItem({ Text("Edit group") }, { menu = false; onTask(t) })
+                        DropdownMenuItem({ Text("Delete group") }, { menu = false; dropping = t })
                     }
                 }
             }
